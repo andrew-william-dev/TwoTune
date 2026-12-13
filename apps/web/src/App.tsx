@@ -1,7 +1,14 @@
 import { useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from 'react-router-dom';
 import type { TrackDto } from '@twotune/shared';
 import { AppShell } from '@/components/layout/AppShell';
+import { MusicPlayerProvider } from '@/components/player/MusicPlayer';
 import { ShareComposerDialog } from '@/components/share/ShareComposerDialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ToastProvider } from '@/components/ui/toast';
@@ -46,7 +53,8 @@ function AppRoutes() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-4 text-center">
         <p className="text-sm text-red-200">
-          Could not reach the TwoTune backend. Check that the API server is running.
+          Could not reach the TwoTune backend. Check that the API server is
+          running.
         </p>
         <button
           type="button"
@@ -90,61 +98,80 @@ function AppRoutes() {
   if (!auth.space) {
     return (
       <Routes>
-        <Route path="/invite/:code" element={<SpaceOnboardingPage auth={auth} />} />
-        <Route path="/onboarding/space" element={<SpaceOnboardingPage auth={auth} />} />
+        <Route
+          path="/invite/:code"
+          element={<SpaceOnboardingPage auth={auth} />}
+        />
+        <Route
+          path="/onboarding/space"
+          element={<SpaceOnboardingPage auth={auth} />}
+        />
         <Route path="*" element={<Navigate to="/onboarding/space" replace />} />
       </Routes>
     );
   }
 
   return (
-    <>
-      <Routes>
-        <Route path="/onboarding/space" element={<SpaceOnboardingPage auth={auth} />} />
-        <Route path="/invite/:code" element={<Navigate to="/" replace />} />
-        <Route path="/login" element={<Navigate to="/" replace />} />
-        <Route path="/register" element={<Navigate to="/" replace />} />
-
-        <Route
-          element={
-            <AppShell auth={auth} onOpenQuickShare={() => openQuickShare(null)} />
-          }
-        >
+    <MusicPlayerProvider key={auth.user.id} userId={auth.user.id}>
+      <>
+        <Routes>
           <Route
-            path="/"
-            element={<FeedPage onOpenQuickShare={() => openQuickShare(null)} />}
+            path="/onboarding/space"
+            element={<SpaceOnboardingPage auth={auth} />}
           />
+          <Route path="/invite/:code" element={<Navigate to="/" replace />} />
+          <Route path="/login" element={<Navigate to="/" replace />} />
+          <Route path="/register" element={<Navigate to="/" replace />} />
+
           <Route
-            path="/discover"
             element={
-              <DiscoverPage
-                spotifyConnected={auth.spotify.connected}
-                onSelectTrackToShare={(track) => openQuickShare(track)}
+              <AppShell
+                auth={auth}
+                onOpenQuickShare={() => openQuickShare(null)}
               />
             }
-          />
-          <Route
-            path="/shares/:shareId"
-            element={<ShareDetailPage currentUserId={auth.user.id} />}
-          />
-          <Route path="/collections" element={<CollectionsPage />} />
-          <Route path="/collections/:collectionId" element={<CollectionDetailPage />} />
-          <Route path="/stats" element={<StatsPage />} />
-          <Route path="/settings" element={<SettingsPage auth={auth} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
+          >
+            <Route
+              path="/"
+              element={
+                <FeedPage onOpenQuickShare={() => openQuickShare(null)} />
+              }
+            />
+            <Route
+              path="/discover"
+              element={
+                <DiscoverPage
+                  spotifyConnected={auth.spotify.connected}
+                  onSelectTrackToShare={(track) => openQuickShare(track)}
+                />
+              }
+            />
+            <Route
+              path="/shares/:shareId"
+              element={<ShareDetailPage currentUserId={auth.user.id} />}
+            />
+            <Route path="/collections" element={<CollectionsPage />} />
+            <Route
+              path="/collections/:collectionId"
+              element={<CollectionDetailPage />}
+            />
+            <Route path="/stats" element={<StatsPage />} />
+            <Route path="/settings" element={<SettingsPage auth={auth} />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
 
-      <ShareComposerDialog
-        open={shareModalOpen}
-        onOpenChange={(open) => {
-          setShareModalOpen(open);
-          if (!open) setComposerTrack(null);
-        }}
-        initialTrack={composerTrack}
-        spotifyConnected={auth.spotify.connected}
-      />
-    </>
+        <ShareComposerDialog
+          open={shareModalOpen}
+          onOpenChange={(open) => {
+            setShareModalOpen(open);
+            if (!open) setComposerTrack(null);
+          }}
+          initialTrack={composerTrack}
+          spotifyConnected={auth.spotify.connected}
+        />
+      </>
+    </MusicPlayerProvider>
   );
 }
 

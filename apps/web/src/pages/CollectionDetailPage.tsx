@@ -4,14 +4,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ExternalLink,
+  ListPlus,
   Music,
   Pencil,
+  Play,
+  SkipForward,
   Trash2,
   X,
 } from 'lucide-react';
 import type { CollectionItemDto, CollectionSummaryDto } from '@twotune/shared';
 import { Button } from '@/components/ui/button';
 import { CollectionBannerField } from '@/components/collections/CollectionBannerField';
+import { useMusicPlayer } from '@/components/player/MusicPlayer';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Textarea } from '@/components/ui/input';
@@ -25,6 +29,7 @@ export function CollectionDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
+  const { playNow, addToQueue, playNext } = useMusicPlayer();
 
   const [editOpen, setEditOpen] = useState(false);
   const [editTitle, setEditTitle] = useState('');
@@ -38,9 +43,10 @@ export function CollectionDetailPage() {
     queryKey: ['collection', collectionId],
     enabled: Boolean(collectionId),
     queryFn: () =>
-      apiFetch<{ collection: CollectionSummaryDto; items: CollectionItemDto[] }>(
-        `/api/collections/${collectionId}`,
-      ),
+      apiFetch<{
+        collection: CollectionSummaryDto;
+        items: CollectionItemDto[];
+      }>(`/api/collections/${collectionId}`),
   });
 
   const updateMutation = useMutation({
@@ -55,7 +61,9 @@ export function CollectionDetailPage() {
         }),
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['collection', collectionId] });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', collectionId],
+      });
       void queryClient.invalidateQueries({ queryKey: ['collections'] });
       setEditBannerChanged(false);
       setEditOpen(false);
@@ -86,7 +94,9 @@ export function CollectionDetailPage() {
         method: 'DELETE',
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['collection', collectionId] });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', collectionId],
+      });
       void queryClient.invalidateQueries({ queryKey: ['collections'] });
       void queryClient.invalidateQueries({ queryKey: ['feed'] });
       pushToast('Removed track from collection');
@@ -132,7 +142,11 @@ export function CollectionDetailPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" onClick={() => navigate('/collections')}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => navigate('/collections')}
+        >
           <ArrowLeft className="h-4 w-4" />
           All Collections
         </Button>
@@ -145,7 +159,11 @@ export function CollectionDetailPage() {
             variant="destructive"
             size="sm"
             onClick={() => {
-              if (window.confirm(`Delete "${collection.title}"? Shared tracks remain in your feed.`)) {
+              if (
+                window.confirm(
+                  `Delete "${collection.title}"? Shared tracks remain in your feed.`,
+                )
+              ) {
                 deleteCollectionMutation.mutate();
               }
             }}
@@ -156,7 +174,11 @@ export function CollectionDetailPage() {
         </div>
       </div>
 
-      <Card className={collection.bannerImageUrl ? 'overflow-hidden p-0' : 'p-5 sm:p-6'}>
+      <Card
+        className={
+          collection.bannerImageUrl ? 'overflow-hidden p-0' : 'p-5 sm:p-6'
+        }
+      >
         {collection.bannerImageUrl ? (
           <div className="relative h-52 sm:h-64">
             <img
@@ -174,8 +196,8 @@ export function CollectionDetailPage() {
                   {collection.title}
                 </h1>
                 <p className="mt-0.5 text-sm text-white/75">
-                  {items.length} {items.length === 1 ? 'track' : 'tracks'} · Created by{' '}
-                  {collection.createdBy.displayName}
+                  {items.length} {items.length === 1 ? 'track' : 'tracks'} ·
+                  Created by {collection.createdBy.displayName}
                 </p>
               </div>
             </div>
@@ -190,14 +212,16 @@ export function CollectionDetailPage() {
                 {collection.title}
               </h1>
               <p className="mt-0.5 text-sm text-[#A1A1B5]">
-                {items.length} {items.length === 1 ? 'track' : 'tracks'} · Created by{' '}
-                {collection.createdBy.displayName}
+                {items.length} {items.length === 1 ? 'track' : 'tracks'} ·
+                Created by {collection.createdBy.displayName}
               </p>
             </div>
           </div>
         )}
         {collection.description && (
-          <p className={`text-sm text-[#D7D7E5] ${collection.bannerImageUrl ? 'p-5 pt-4 sm:px-6' : 'mt-3'}`}>
+          <p
+            className={`text-sm text-[#D7D7E5] ${collection.bannerImageUrl ? 'p-5 pt-4 sm:px-6' : 'mt-3'}`}
+          >
             {collection.description}
           </p>
         )}
@@ -206,7 +230,8 @@ export function CollectionDetailPage() {
       {items.length === 0 ? (
         <Card className="border-dashed border-white/12 p-8 text-center">
           <p className="text-sm text-[#A1A1B5]">
-            This collection is empty. Tap “Save” on any track in the feed to add it here.
+            This collection is empty. Tap “Save” on any track in the feed to add
+            it here.
           </p>
           <Button asChild variant="secondary" className="mt-4">
             <Link to="/">Browse Feed</Link>
@@ -247,12 +272,47 @@ export function CollectionDetailPage() {
                   </span>
                 </p>
                 <p className="mt-0.5 truncate text-[11px] text-[#7D7D94]">
-                  Shared by {item.sharedBy.displayName} · Added by {item.addedBy.displayName}
+                  Shared by {item.sharedBy.displayName} · Added by{' '}
+                  {item.addedBy.displayName}
                 </p>
               </div>
 
               <div className="flex items-center gap-1.5">
-                <Button asChild variant="spotify" size="sm" className="rounded-full">
+                <Button
+                  type="button"
+                  size="icon"
+                  className="h-9 w-9"
+                  onClick={() => playNow(item.track)}
+                  aria-label={`Play ${item.track.title} here`}
+                >
+                  <Play className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon"
+                  className="h-9 w-9"
+                  onClick={() => addToQueue(item.track)}
+                  aria-label={`Add ${item.track.title} to queue`}
+                >
+                  <ListPlus className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9"
+                  onClick={() => playNext(item.track)}
+                  aria-label={`Play ${item.track.title} next`}
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  asChild
+                  variant="spotify"
+                  size="sm"
+                  className="rounded-full"
+                >
                   <a
                     href={item.track.spotifyUrl}
                     target="_blank"
@@ -317,10 +377,17 @@ export function CollectionDetailPage() {
               onBusyChange={setBannerBusy}
             />
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => setEditOpen(false)}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setEditOpen(false)}
+              >
                 Cancel
               </Button>
-              <Button type="submit" disabled={updateMutation.isPending || bannerBusy}>
+              <Button
+                type="submit"
+                disabled={updateMutation.isPending || bannerBusy}
+              >
                 {bannerBusy ? 'Reading image...' : 'Save'}
               </Button>
             </div>

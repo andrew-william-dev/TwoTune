@@ -6,9 +6,12 @@ import {
   ChevronRight,
   Disc,
   Link2,
+  ListPlus,
   Music,
+  Play,
   Search,
   Send,
+  SkipForward,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -18,6 +21,7 @@ import {
   type TrackDto,
 } from '@twotune/shared';
 import { Button } from '@/components/ui/button';
+import { useMusicPlayer } from '@/components/player/MusicPlayer';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -33,6 +37,7 @@ export function DiscoverPage({
   spotifyConnected: boolean;
   onSelectTrackToShare: (track: TrackDto) => void;
 }) {
+  const { playNow, addToQueue, playNext } = useMusicPlayer();
   const [tab, setTab] = useState<SearchTab>('track');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -95,9 +100,12 @@ export function DiscoverPage({
     return (
       <Card className="mx-auto max-w-lg p-8 text-center">
         <Music className="mx-auto h-10 w-10 text-emerald-400" />
-        <h1 className="mt-3 font-display text-2xl font-bold">Connect Spotify to Search</h1>
+        <h1 className="mt-3 font-display text-2xl font-bold">
+          Connect Spotify to Search
+        </h1>
         <p className="mt-2 text-sm text-[#A1A1B5]">
-          Link your Spotify account in Settings to search songs, browse artists/albums, or paste Spotify track links.
+          Link your Spotify account in Settings to search songs, browse
+          artists/albums, or paste Spotify track links.
         </p>
         <Button asChild variant="spotify" className="mt-5">
           <Link to="/settings">Connect Spotify in Settings</Link>
@@ -116,7 +124,8 @@ export function DiscoverPage({
         ? searchQuery.data.items
         : [];
 
-  const activeError = searchQuery.error ?? urlQuery.error ?? drillDownQuery.error;
+  const activeError =
+    searchQuery.error ?? urlQuery.error ?? drillDownQuery.error;
   const errorMessage =
     activeError instanceof ApiClientError
       ? activeError.message
@@ -127,9 +136,12 @@ export function DiscoverPage({
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="font-display text-2xl font-bold sm:text-3xl">Discover & Share</h1>
+        <h1 className="font-display text-2xl font-bold sm:text-3xl">
+          Discover & Share
+        </h1>
         <p className="mt-1 text-sm text-[#A1A1B5]">
-          Search Spotify or paste a track, album, or artist link to send to your brother.
+          Search Spotify or paste a track, album, or artist link to send to your
+          brother.
         </p>
       </div>
 
@@ -178,7 +190,11 @@ export function DiscoverPage({
 
       {drillDown && (
         <div className="flex items-center gap-3">
-          <Button variant="secondary" size="sm" onClick={() => setDrillDown(null)}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setDrillDown(null)}
+          >
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to results
           </Button>
@@ -195,7 +211,9 @@ export function DiscoverPage({
         </div>
       )}
 
-      {(searchQuery.isLoading || urlQuery.isLoading || drillDownQuery.isLoading) && (
+      {(searchQuery.isLoading ||
+        urlQuery.isLoading ||
+        drillDownQuery.isLoading) && (
         <div className="space-y-3">
           <Skeleton className="h-18 w-full" />
           <Skeleton className="h-18 w-full" />
@@ -209,7 +227,7 @@ export function DiscoverPage({
           {resolvedTracks.map((track) => (
             <div
               key={track.spotifyTrackId}
-              className="flex items-center gap-3 rounded-2xl border border-white/8 bg-[#13131D] p-3 transition-colors hover:border-white/16"
+              className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/8 bg-[#13131D] p-3 transition-colors hover:border-white/16"
             >
               {track.artworkUrl ? (
                 <img
@@ -230,18 +248,51 @@ export function DiscoverPage({
                 </p>
                 <p className="truncate text-[11px] text-[#7D7D94]">
                   {track.albumName} ·{' '}
-                  <span className="tabular-nums">{formatDuration(track.durationMs)}</span>
+                  <span className="tabular-nums">
+                    {formatDuration(track.durationMs)}
+                  </span>
                 </p>
               </div>
 
-              <Button
-                size="sm"
-                onClick={() => onSelectTrackToShare(track)}
-                className="shrink-0"
-              >
-                <Send className="h-3.5 w-3.5" />
-                Share
-              </Button>
+              <div className="flex w-full shrink-0 items-center justify-end gap-1 sm:w-auto">
+                <Button
+                  size="sm"
+                  onClick={() => onSelectTrackToShare(track)}
+                  className="shrink-0"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Share
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  onClick={() => playNow(track)}
+                  aria-label={`Play ${track.title} here`}
+                >
+                  <Play className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  onClick={() => addToQueue(track)}
+                  aria-label={`Add ${track.title} to queue`}
+                >
+                  <ListPlus className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  onClick={() => playNext(track)}
+                  aria-label={`Play ${track.title} next`}
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
           ))}
         </div>
@@ -314,7 +365,8 @@ export function DiscoverPage({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-bold">{album.name}</p>
                 <p className="truncate text-xs text-[#A1A1B5]">
-                  {album.artists.map((a) => a.name).join(', ')} · {album.totalTracks} tracks
+                  {album.artists.map((a) => a.name).join(', ')} ·{' '}
+                  {album.totalTracks} tracks
                 </p>
               </div>
               <ChevronRight className="h-4 w-4 text-[#A1A1B5]" />
@@ -326,9 +378,12 @@ export function DiscoverPage({
       {debouncedQuery.length < 2 && !drillDown && (
         <Card className="border-dashed border-white/12 p-8 text-center">
           <Search className="mx-auto h-8 w-8 text-violet-400" />
-          <p className="mt-3 text-sm font-semibold">Search anything on Spotify</p>
+          <p className="mt-3 text-sm font-semibold">
+            Search anything on Spotify
+          </p>
           <p className="mt-1 text-xs text-[#A1A1B5]">
-            Type a track title, artist, or album — or paste a Spotify URL straight from your app.
+            Type a track title, artist, or album — or paste a Spotify URL
+            straight from your app.
           </p>
         </Card>
       )}

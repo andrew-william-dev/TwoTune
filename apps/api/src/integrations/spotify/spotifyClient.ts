@@ -185,7 +185,12 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!res.ok) {
-      throw new AppError(502, 'SPOTIFY_PROFILE_FAILED', 'Could not read Spotify profile.');
+      throw new AppError(
+        502,
+        'SPOTIFY_PROFILE_FAILED',
+        'Could not read Spotify profile.',
+        { spotifyStatus: res.status },
+      );
     }
     const json = (await res.json()) as {
       id: string;

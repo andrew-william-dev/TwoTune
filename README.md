@@ -1,6 +1,10 @@
 # TwoTune
 
-A private two-person music sharing clubhouse, shared collection vault with uploaded or linked banner images, and playful taste dashboard built as a responsive web app + PWA.
+A private two-person music sharing clubhouse with Spotify in-app playback, a personal song queue, shared collection banners, and a playful taste dashboard built as a responsive web app + PWA.
+
+## In-App Playback
+
+Tracks can be played from the feed, Discover, share details, and collections using Spotify's official embedded player. Add songs to a personal queue, play a song next, reorder or remove queued tracks, and choose shuffle, repeat, and automatic next-track behavior. The queue and playback preferences are stored per TwoTune user in that browser; they are not synchronized to other devices. Spotify's player may require the listener to start playback inside the embed, depending on browser autoplay rules and Spotify account/region availability.
 
 ## Quick Local Run (No Docker Needed)
 

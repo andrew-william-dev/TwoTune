@@ -5,8 +5,11 @@ import {
   ArrowLeft,
   BookmarkPlus,
   ExternalLink,
+  ListPlus,
   Music,
+  Play,
   Send,
+  SkipForward,
   Trash2,
 } from 'lucide-react';
 import {
@@ -16,6 +19,7 @@ import {
   type ShareCardDto,
 } from '@twotune/shared';
 import { SaveToCollectionDialog } from '@/components/feed/SaveToCollectionDialog';
+import { useMusicPlayer } from '@/components/player/MusicPlayer';
 import { UserAvatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,6 +35,7 @@ export function ShareDetailPage({ currentUserId }: { currentUserId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
+  const { playNow, addToQueue, playNext } = useMusicPlayer();
   const [commentBody, setCommentBody] = useState('');
   const [collectionOpen, setCollectionOpen] = useState(false);
 
@@ -100,8 +105,14 @@ export function ShareDetailPage({ currentUserId }: { currentUserId: string }) {
   if (detailQuery.isError || !detailQuery.data) {
     return (
       <Card className="mx-auto max-w-lg p-8 text-center">
-        <p className="text-sm text-red-200">This shared song could not be found.</p>
-        <Button variant="secondary" className="mt-4" onClick={() => navigate('/')}>
+        <p className="text-sm text-red-200">
+          This shared song could not be found.
+        </p>
+        <Button
+          variant="secondary"
+          className="mt-4"
+          onClick={() => navigate('/')}
+        >
           Back to Feed
         </Button>
       </Card>
@@ -142,11 +153,32 @@ export function ShareDetailPage({ currentUserId }: { currentUserId: string }) {
               </p>
               <p className="mt-0.5 text-xs text-[#A1A1B5]">
                 {share.track.albumName} ·{' '}
-                <span className="tabular-nums">{formatDuration(share.track.durationMs)}</span>
+                <span className="tabular-nums">
+                  {formatDuration(share.track.durationMs)}
+                </span>
               </p>
             </div>
 
             <div className="flex flex-wrap gap-2 pt-1">
+              <Button onClick={() => playNow(share.track)}>
+                <Play className="h-4 w-4" />
+                Play here
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => addToQueue(share.track)}
+              >
+                <ListPlus className="h-4 w-4" />
+                Add to queue
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => playNext(share.track)}
+                aria-label={`Play ${share.track.title} next`}
+              >
+                <SkipForward className="h-4 w-4" />
+                Play next
+              </Button>
               <Button asChild variant="spotify">
                 <a
                   href={share.track.spotifyUrl}
@@ -157,7 +189,10 @@ export function ShareDetailPage({ currentUserId }: { currentUserId: string }) {
                   Open in Spotify
                 </a>
               </Button>
-              <Button variant="secondary" onClick={() => setCollectionOpen(true)}>
+              <Button
+                variant="secondary"
+                onClick={() => setCollectionOpen(true)}
+              >
                 <BookmarkPlus className="h-4 w-4" />
                 Save to Collection
               </Button>
@@ -174,8 +209,11 @@ export function ShareDetailPage({ currentUserId }: { currentUserId: string }) {
               size="sm"
             />
             <span className="text-xs text-[#A1A1B5]">
-              Shared by <strong className="text-white">{share.sharedBy.displayName}</strong> ·{' '}
-              {new Date(share.createdAt).toLocaleString()}
+              Shared by{' '}
+              <strong className="text-white">
+                {share.sharedBy.displayName}
+              </strong>{' '}
+              · {new Date(share.createdAt).toLocaleString()}
             </span>
           </div>
 
@@ -220,7 +258,9 @@ export function ShareDetailPage({ currentUserId }: { currentUserId: string }) {
                   )}
                 >
                   <span>{emoji}</span>
-                  {count > 0 && <span className="tabular-nums text-xs">{count}</span>}
+                  {count > 0 && (
+                    <span className="tabular-nums text-xs">{count}</span>
+                  )}
                 </button>
               );
             })}

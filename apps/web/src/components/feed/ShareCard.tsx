@@ -4,8 +4,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   BookmarkPlus,
   ExternalLink,
+  ListPlus,
   MessageCircle,
   Music,
+  Play,
+  SkipForward,
   SmilePlus,
 } from 'lucide-react';
 import {
@@ -17,6 +20,7 @@ import { UserAvatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { useMusicPlayer } from '@/components/player/MusicPlayer';
 import { useToast } from '@/components/ui/toast';
 import { apiFetch } from '@/lib/api';
 import { cn, formatDuration, formatRelativeTime } from '@/lib/utils';
@@ -25,6 +29,7 @@ import { SaveToCollectionDialog } from './SaveToCollectionDialog';
 export function ShareCard({ share }: { share: ShareCardDto }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
+  const { playNow, addToQueue, playNext } = useMusicPlayer();
   const [showPicker, setShowPicker] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
 
@@ -181,6 +186,37 @@ export function ShareCard({ share }: { share: ShareCardDto }) {
           </div>
 
           <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              className="h-8"
+              onClick={() => playNow(share.track)}
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Play here</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-8 px-2.5"
+              onClick={() => addToQueue(share.track)}
+              aria-label={`Add ${share.track.title} to queue`}
+            >
+              <ListPlus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Queue</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => playNext(share.track)}
+              aria-label={`Play ${share.track.title} next`}
+              title="Play next"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+            </Button>
             <Link
               to={`/shares/${share.id}`}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[#A1A1B5] hover:bg-white/6 hover:text-white"

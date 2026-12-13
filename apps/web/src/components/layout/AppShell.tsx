@@ -14,6 +14,7 @@ import { UserAvatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import type { AuthMeResponse } from '@/hooks/useAuth';
 import { useOnlineStatus, usePwaInstall } from '@/hooks/usePwa';
+import { useMusicPlayer } from '@/components/player/MusicPlayer';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
@@ -32,6 +33,7 @@ export function AppShell({
   onOpenQuickShare: () => void;
 }) {
   const isOnline = useOnlineStatus();
+  const { currentTrack } = useMusicPlayer();
   const { canPromptInstall, promptInstall } = usePwaInstall();
   const members = auth.space?.members ?? [];
 
@@ -47,7 +49,9 @@ export function AppShell({
             <span className="block font-display text-lg font-bold leading-none tracking-tight">
               TwoTune
             </span>
-            <span className="text-[11px] text-[#A1A1B5]">Private Clubhouse</span>
+            <span className="text-[11px] text-[#A1A1B5]">
+              Private Clubhouse
+            </span>
           </div>
         </Link>
 
@@ -94,10 +98,14 @@ export function AppShell({
           Share a Track
         </Button>
 
-        <nav className="mt-6 flex flex-1 flex-col gap-1" aria-label="Primary navigation">
+        <nav
+          className="mt-6 flex flex-1 flex-col gap-1"
+          aria-label="Primary navigation"
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon === User ? Settings : item.icon;
-            const label = item.label === 'Profile' ? 'Profile & Settings' : item.label;
+            const label =
+              item.label === 'Profile' ? 'Profile & Settings' : item.label;
             return (
               <NavLink
                 key={item.to}
@@ -137,9 +145,13 @@ export function AppShell({
             size="sm"
           />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold">{auth.user.displayName}</p>
+            <p className="truncate text-xs font-semibold">
+              {auth.user.displayName}
+            </p>
             <p className="truncate text-[11px] text-[#A1A1B5]">
-              {auth.spotify.connected ? 'Spotify connected' : 'Spotify disconnected'}
+              {auth.spotify.connected
+                ? 'Spotify connected'
+                : 'Spotify disconnected'}
             </p>
           </div>
         </div>
@@ -185,12 +197,18 @@ export function AppShell({
       {!isOnline && (
         <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-200 md:pl-64">
           <WifiOff className="mr-1.5 inline h-3.5 w-3.5" />
-          You’re offline — reconnect to load new tracks or share with your brother.
+          You’re offline — reconnect to load new tracks or share with your
+          brother.
         </div>
       )}
 
       {/* Main Content */}
-      <main className="min-h-[calc(100vh-3.5rem)] pb-24 md:min-h-screen md:pb-10 md:pl-64">
+      <main
+        className={cn(
+          'min-h-[calc(100vh-3.5rem)] md:min-h-screen md:pl-64',
+          currentTrack ? 'pb-80 md:pb-64' : 'pb-24 md:pb-10',
+        )}
+      >
         <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 md:py-8">
           <Outlet />
         </div>
@@ -221,7 +239,8 @@ export function AppShell({
                     <Icon
                       className={cn(
                         'h-5 w-5',
-                        isActive && 'text-violet-400 drop-shadow-[0_0_8px_rgba(139,92,246,0.5)]',
+                        isActive &&
+                          'text-violet-400 drop-shadow-[0_0_8px_rgba(139,92,246,0.5)]',
                       )}
                     />
                     <span>{item.label}</span>
