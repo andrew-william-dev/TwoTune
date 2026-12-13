@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, desc, eq } from 'drizzle-orm';
 import {
   parseSpotifyResource,
+  spotifyRadioQuerySchema,
   spotifySearchQuerySchema,
 } from '@twotune/shared';
 import type { AppEnv } from '../../config/env.js';
@@ -177,6 +178,17 @@ export function registerSpotifyRoutes(
     }
 
     return spotify.search(request.authUser!.id, parsed.data);
+  });
+
+  app.get('/api/spotify/radio', { preHandler: [requireSpace] }, async (request) => {
+    const parsed = spotifyRadioQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid radio genres.', {
+        issues: parsed.error.flatten(),
+      });
+    }
+    const items = await spotify.getRadioTracks(request.authUser!.id, parsed.data.genres);
+    return { items };
   });
 
   app.get('/api/spotify/resolve-url', { preHandler: [requireSpace] }, async (request) => {

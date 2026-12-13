@@ -95,7 +95,7 @@ describe('MusicPlayer', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const path = String(input);
-        const payload = path.startsWith('/api/spotify/artists/')
+        const payload = path.startsWith('/api/spotify/radio?genres=')
           ? {
               items: radioRequestCount++ === 0 ? [TRACKS[2]] : [FOURTH_TRACK],
             }
@@ -183,6 +183,8 @@ describe('MusicPlayer', () => {
     expect(radioRequestCount).toBe(2);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open queue with 3 upcoming songs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'alternative rock' }));
+    fireEvent.click(screen.getByRole('button', { name: 'rock' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move Second Song up in queue' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move Second Song up in queue' }));
     fireEvent.click(screen.getByRole('button', { name: 'Shuffle' }));
@@ -193,6 +195,7 @@ describe('MusicPlayer', () => {
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('twotune:music-player:user-one') ?? '{}');
       expect(saved.preferences.shuffle).toBe(true);
+      expect(saved.preferences.radioGenres).toEqual(['indie pop', 'pop', 'rock']);
       expect(saved.upcoming.map((track: TrackDto) => track.title)).toEqual([
         'Second Song',
         'Third Song',
@@ -229,7 +232,7 @@ describe('MusicPlayer', () => {
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
-        '/api/spotify/artists/artist-1/tracks',
+        '/api/spotify/radio?genres=indie%20pop%2Cpop%2Crock',
         expect.objectContaining({ credentials: 'include' }),
       );
       expect(controller.loadEntity).toHaveBeenCalledWith(
@@ -270,7 +273,7 @@ describe('MusicPlayer', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (path.startsWith('/api/spotify/artists/')) {
+      if (path.startsWith('/api/spotify/radio?genres=')) {
         return new Response(JSON.stringify({ items: [TRACKS[1]] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },

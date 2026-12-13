@@ -9,7 +9,9 @@ import {
   ExternalLink,
   LogOut,
   Music2,
+  Palette,
   RefreshCw,
+  Sparkles,
   Unlink,
   Users,
 } from 'lucide-react';
@@ -182,12 +184,38 @@ export function SettingsPage({ auth }: { auth: AuthMeResponse }) {
     'PushManager' in window;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold sm:text-3xl">Profile & Settings</h1>
-        <p className="mt-1 text-sm text-[#A1A1B5]">
-          Manage your identity, Spotify connection, private space, and app preferences.
-        </p>
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="relative overflow-hidden rounded-3xl border border-violet-400/15 bg-gradient-to-br from-[#211A37] via-[#171522] to-[#13131D] p-5 shadow-xl shadow-black/20 sm:p-7">
+        <div className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-violet-500/10 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-5">
+          <div className="max-w-xl">
+            <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-violet-300/15 bg-violet-300/[0.07] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-violet-200">
+              <Sparkles className="h-3 w-3" />
+              Your TwoTune identity
+            </p>
+            <h1 className="font-display text-2xl font-bold sm:text-3xl">
+              Profile & Settings
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[#B5B4C4]">
+              Make this space feel like yours, keep Spotify connected, and manage how your
+              clubhouse works.
+            </p>
+          </div>
+          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 pr-5">
+            <UserAvatar
+              displayName={displayName || auth.user.displayName}
+              avatarColor={avatarColor}
+              size="lg"
+              className="h-14 w-14 text-base"
+            />
+            <div className="min-w-0">
+              <p className="max-w-48 truncate text-sm font-semibold">{displayName || auth.user.displayName}</p>
+              <p className="mt-0.5 text-xs text-[#A1A1B5]">
+                {auth.spotify.connected ? 'Spotify is connected' : 'Spotify not connected'}
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Spotify Integration Card */}
@@ -350,49 +378,92 @@ export function SettingsPage({ auth }: { auth: AuthMeResponse }) {
       )}
 
       {/* Profile Editor */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Your Profile</CardTitle>
-          <CardDescription>Customize how you appear in the feed and stats.</CardDescription>
+      <Card className="overflow-hidden border-violet-400/10">
+        <CardHeader className="border-b border-white/[0.06] bg-gradient-to-r from-violet-500/[0.06] to-transparent">
+          <div className="flex items-center gap-2">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-400/10 text-violet-300">
+              <Palette className="h-4 w-4" />
+            </span>
+            <div>
+              <CardTitle>Your Profile</CardTitle>
+              <CardDescription>Choose your name and a color that feels like you.</CardDescription>
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSaveProfile} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[#D7D7E5]" htmlFor="profileName">
-                Display Name
-              </label>
-              <Input
-                id="profileName"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                required
-                maxLength={50}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-[#D7D7E5]">Accent Color</span>
-              <div className="flex flex-wrap gap-2">
-                {AVATAR_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setAvatarColor(c)}
-                    className={cn(
-                      'rounded-full border px-3 py-1 text-xs font-medium capitalize cursor-pointer',
-                      getAvatarClasses(c),
-                      avatarColor === c ? 'ring-2 ring-white/70' : 'opacity-65 hover:opacity-100',
-                    )}
-                  >
-                    {c}
-                  </button>
-                ))}
+          <form
+            onSubmit={handleSaveProfile}
+            className="grid gap-6 pt-5 md:grid-cols-[minmax(0,1fr)_240px]"
+          >
+            <div className="space-y-5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#D7D7E5]" htmlFor="profileName">
+                  Display Name
+                </label>
+                <Input
+                  id="profileName"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  required
+                  maxLength={50}
+                  className="h-11 max-w-lg"
+                />
+                <p className="text-[11px] text-[#85859B]">
+                  This name appears beside the tracks and activity you share.
+                </p>
               </div>
+
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-medium text-[#D7D7E5]">
+                  Profile color
+                </legend>
+                <p className="text-[11px] text-[#85859B]">
+                  Pick from a wider palette to personalize your avatar across the clubhouse.
+                </p>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {AVATAR_COLORS.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      aria-pressed={avatarColor === color}
+                      onClick={() => setAvatarColor(color)}
+                      className={cn(
+                        'flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-medium capitalize transition',
+                        getAvatarClasses(color),
+                        avatarColor === color
+                          ? 'ring-2 ring-white/70 ring-offset-2 ring-offset-[#13131D]'
+                          : 'opacity-75 hover:opacity-100',
+                      )}
+                    >
+                      <span className="h-3 w-3 rounded-full border border-white/30 bg-current opacity-80" />
+                      {color}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              <Button type="submit" disabled={savingProfile}>
+                {savingProfile ? 'Saving...' : 'Save Profile'}
+              </Button>
             </div>
 
-            <Button type="submit" disabled={savingProfile}>
-              {savingProfile ? 'Saving...' : 'Save Changes'}
-            </Button>
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-gradient-to-b from-white/[0.035] to-transparent p-5 text-center">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#85859B]">
+                Live preview
+              </p>
+              <UserAvatar
+                displayName={displayName || auth.user.displayName}
+                avatarColor={avatarColor}
+                size="lg"
+                className="mt-4 h-20 w-20 text-xl shadow-xl shadow-black/25"
+              />
+              <p className="mt-3 max-w-full truncate text-sm font-semibold">
+                {displayName || auth.user.displayName}
+              </p>
+              <p className="mt-1 text-xs text-[#85859B]">
+                How you appear to your brother
+              </p>
+            </div>
           </form>
         </CardContent>
       </Card>

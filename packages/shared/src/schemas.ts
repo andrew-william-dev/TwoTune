@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { AVATAR_COLORS, FEED_FILTERS, REACTION_EMOJIS, STATS_RANGES } from './constants.js';
+import {
+  AVATAR_COLORS,
+  FEED_FILTERS,
+  RADIO_GENRES,
+  REACTION_EMOJIS,
+  STATS_RANGES,
+} from './constants.js';
 
 export const registerSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address').max(255),
@@ -34,6 +40,19 @@ export const spotifySearchQuerySchema = z.object({
   q: z.string().trim().min(2, 'Type at least 2 characters').max(100),
   type: z.enum(['track', 'album', 'artist']).default('track'),
   limit: z.coerce.number().int().min(1).max(10).default(10),
+});
+
+export const spotifyRadioQuerySchema = z.object({
+  genres: z
+    .string()
+    .transform((value) => value.split(',').map((genre) => genre.trim()))
+    .pipe(
+      z
+        .array(z.enum(RADIO_GENRES))
+        .min(1)
+        .max(3)
+        .refine((genres) => new Set(genres).size === genres.length),
+    ),
 });
 
 export const createShareSchema = z.object({

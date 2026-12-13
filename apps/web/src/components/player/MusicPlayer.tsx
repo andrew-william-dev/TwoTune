@@ -21,13 +21,19 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { JamSessionDto, TrackDto } from '@twotune/shared';
+import {
+  RADIO_GENRES,
+  type JamSessionDto,
+  type RadioGenre,
+  type TrackDto,
+} from '@twotune/shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch, ApiClientError } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
+import { cn } from '@/lib/utils';
 
 type RepeatMode = 'off' | 'all' | 'one';
 
@@ -36,6 +42,7 @@ interface MusicPlayerPreferences {
   autoFillQueue: boolean;
   shuffle: boolean;
   repeat: RepeatMode;
+  radioGenres: RadioGenre[];
 }
 
 interface PlayerState {
@@ -97,6 +104,7 @@ const DEFAULT_PREFERENCES: MusicPlayerPreferences = {
   autoFillQueue: true,
   shuffle: false,
   repeat: 'off',
+  radioGenres: ['alternative rock', 'indie pop', 'pop'],
 };
 
 const MusicPlayerContext = createContext<MusicPlayerContextValue | null>(null);
@@ -153,6 +161,12 @@ function loadPlayerState(storageKey: string): PlayerState {
         ? data.preferences
         : DEFAULT_PREFERENCES;
     const repeat = rawPreferences.repeat;
+    const radioGenres = Array.isArray(rawPreferences.radioGenres)
+      ? rawPreferences.radioGenres.filter(
+          (genre): genre is RadioGenre =>
+            typeof genre === 'string' && RADIO_GENRES.includes(genre as RadioGenre),
+        )
+      : DEFAULT_PREFERENCES.radioGenres;
 
     return {
       currentTrack: isTrack(data.currentTrack) ? data.currentTrack : null,
@@ -172,6 +186,9 @@ function loadPlayerState(storageKey: string): PlayerState {
             ? rawPreferences.shuffle
             : DEFAULT_PREFERENCES.shuffle,
         repeat: repeat === 'all' || repeat === 'one' ? repeat : 'off',
+        radioGenres: radioGenres.slice(0, 3).length
+          ? radioGenres.slice(0, 3)
+          : DEFAULT_PREFERENCES.radioGenres,
       },
     };
   } catch (error) {
@@ -453,9 +470,9 @@ export function MusicPlayerProvider({
         return Promise.resolve([]);
       }
 
-      const artistId = seedTrack.artists.find((artist) => artist.id)?.id;
-      if (!artistId) {
-        pushToast('Spotify could not identify an artist for this track.');
+      const genres = stateRef.current.preferences.radioGenres;
+      if (genres.length === 0) {
+        pushToast('Choose at least one radio genre to keep the queue stocked.');
         return Promise.resolve([]);
       }
 
@@ -463,7 +480,7 @@ export function MusicPlayerProvider({
       const pending = (async () => {
         try {
           const { items } = await apiFetch<{ items: TrackDto[] }>(
-            `/api/spotify/artists/${encodeURIComponent(artistId)}/tracks`,
+            `/api/spotify/radio?genres=${encodeURIComponent(genres.join(','))}`,
           );
           const current = stateRef.current;
           if (current.currentTrack?.spotifyTrackId !== seedTrack.spotifyTrackId) {
@@ -1341,10 +1358,10 @@ export function MusicPlayerProvider({
               title={
                 jamMode
                   ? isJamHost
-                    ? 'Keep the shared queue stocked with tracks in the current artist’s genres'
+                    ? 'Keep the shared queue stocked with your selected genres'
                     : 'Only the group-jam host can control automatic queue filling'
                   : spotifyConnected
-                    ? 'Keep the queue stocked with tracks in the current artist’s genres'
+                    ? 'Keep the queue stocked with your selected genres'
                     : 'Connect Spotify to generate a genre-radio queue'
               }
               onClick={() => setPreference('autoFillQueue', !state.preferences.autoFillQueue)}
@@ -1379,10 +1396,72 @@ export function MusicPlayerProvider({
               </div>
             </div>
           </div>
+          {state.preferences.autoFillQueue && (
+            <section
+              className="mb-5 rounded-xl border border-white/8 bg-[#0F0F17] p-3"
+              aria-labelledby="radio-genres-heading"
+            >
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div>
+                  <h3
+                    id="radio-genres-heading"
+                    className="text-xs font-semibold text-[#F4F4F8]"
+                  >
+                    Radio genres
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-[#A1A1B5]">
+                    Choose up to 3. Tracks come from these genres, not just the seed artist.
+                  </p>
+                </div>
+                <span className="shrink-0 text-[10px] tabular-nums text-[#7D7D94]">
+                  {state.preferences.radioGenres.length}/3
+                </span>
+              </div>
+              <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                {RADIO_GENRES.map((genre) => {
+                  const selected = state.preferences.radioGenres.includes(genre);
+                  const canAdd = state.preferences.radioGenres.length < 3;
+                  return (
+                    <button
+                      key={genre}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={
+                        (jamMode && !isJamHost) ||
+                        (!selected && !canAdd) ||
+                        (selected && state.preferences.radioGenres.length === 1)
+                      }
+                      onClick={() => {
+                        const nextGenres = selected
+                          ? state.preferences.radioGenres.filter((item) => item !== genre)
+                          : [...state.preferences.radioGenres, genre];
+                        if (nextGenres.length === 0) {
+                          pushToast('Keep at least one genre selected for radio.');
+                          return;
+                        }
+                        setPreference('radioGenres', nextGenres);
+                      }}
+                      className={cn(
+                        'rounded-full border px-2.5 py-1 text-[10px] font-medium capitalize transition-colors',
+                        selected
+                          ? 'border-violet-400/50 bg-violet-500/20 text-violet-100'
+                          : 'border-white/10 bg-white/[0.03] text-[#A1A1B5] hover:border-white/20 hover:text-white',
+                        ((jamMode && !isJamHost) ||
+                          (!selected && !canAdd) ||
+                          (selected && state.preferences.radioGenres.length === 1)) &&
+                          'cursor-not-allowed opacity-45',
+                      )}
+                    >
+                      {genre}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           {!spotifyConnected && !jamMode && (
             <p className="mt-2 text-xs text-[#A1A1B5]">
-              Connect Spotify to keep your queue stocked with tracks from the current artist’s
-              genres.
+              Connect Spotify to search and queue tracks from your selected genres.
             </p>
           )}
 

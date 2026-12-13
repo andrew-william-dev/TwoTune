@@ -258,4 +258,92 @@ describe('Spotify client', () => {
       'Paged Artist',
     ]);
   });
+
+  it('builds a paginated radio pool from selected genres without artist filtering', async () => {
+    const db = await createDatabase({ pgliteDir: 'memory://' });
+    closeDatabase = db.close;
+    await db.migrate();
+
+    const env = parseEnv({
+      NODE_ENV: 'test',
+      SPOTIFY_CLIENT_ID: 'test-client',
+      SPOTIFY_CLIENT_SECRET: 'test-secret',
+    });
+    const [user] = await db.db
+      .insert(users)
+      .values({
+        email: 'genre-radio@test.com',
+        passwordHash: 'not-used',
+        displayName: 'Genre Radio Test',
+      })
+      .returning({ id: users.id });
+    if (!user) throw new Error('Test user was not created.');
+    await db.db.insert(externalConnections).values({
+      userId: user.id,
+      provider: 'spotify',
+      providerUserId: 'spotify-genre-radio-test',
+      accessTokenEnc: encryptSecret('test-access-token', env.SPOTIFY_TOKEN_ENCRYPTION_KEY),
+      tokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      scopes: 'user-read-private',
+      status: 'active',
+    });
+
+    const track = (id: string, title: string) => ({
+      id,
+      name: title,
+      artists: [{ id: 'any-artist', name: 'Any Artist' }],
+      album: {
+        id: 'genre-album',
+        name: 'Genre Album',
+        artists: [{ id: 'any-artist', name: 'Any Artist' }],
+        images: [],
+      },
+      duration_ms: 180_000,
+      uri: `spotify:track:${id}`,
+      external_urls: { spotify: `https://open.spotify.com/track/${id}` },
+    });
+    const fetchFn = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const query = url.searchParams.get('q') ?? '';
+      const offset = Number(url.searchParams.get('offset'));
+      const genre = query.includes('indie pop') ? 'Indie' : 'Rock';
+      const letter = genre === 'Indie' ? 'a' : 'b';
+      const items =
+        offset === 0
+          ? Array.from({ length: 10 }, (_, index) =>
+              track(
+                `${letter}${String(index).padStart(21, '0')}`,
+                `${genre} Track ${index}`,
+              ),
+            )
+          : [track(`${letter}000000000000000000010`, `${genre} Track 10`)];
+      return Response.json({ tracks: { items, total: 11 } });
+    });
+    const adapter = new HttpSpotifyAdapter(db.db, env, fetchFn);
+
+    const items = await adapter.getRadioTracks(user.id, ['indie pop', 'rock']);
+
+    expect(items).toHaveLength(22);
+    expect(items.slice(0, 4).map((item) => item.title)).toEqual([
+      'Indie Track 0',
+      'Rock Track 0',
+      'Indie Track 1',
+      'Rock Track 1',
+    ]);
+    expect(items.at(-2)?.title).toBe('Indie Track 10');
+    expect(items.at(-1)?.title).toBe('Rock Track 10');
+    const searchUrls = fetchFn.mock.calls
+      .map(([input]) => new URL(String(input)))
+      .filter((url) => url.pathname === '/v1/search');
+    expect(searchUrls).toHaveLength(4);
+    expect(searchUrls.every((url) => url.searchParams.get('q')?.startsWith('genre:'))).toBe(
+      true,
+    );
+    expect(searchUrls.map((url) => url.searchParams.get('offset')).sort()).toEqual([
+      '0',
+      '0',
+      '10',
+      '10',
+    ]);
+  });
 });

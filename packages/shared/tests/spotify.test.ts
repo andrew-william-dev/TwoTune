@@ -1,11 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { spotifySearchQuerySchema } from '../src/schemas.js';
+import { spotifyRadioQuerySchema, spotifySearchQuerySchema } from '../src/schemas.js';
 import { parseSpotifyResource, parseSpotifyTrackId } from '../src/spotify.js';
 
 describe('spotifySearchQuerySchema', () => {
   it('rejects limits above Spotify’s current maximum', () => {
     expect(spotifySearchQuerySchema.safeParse({ q: 'indie', limit: 10 }).success).toBe(true);
     expect(spotifySearchQuerySchema.safeParse({ q: 'indie', limit: 11 }).success).toBe(false);
+  });
+});
+
+describe('spotifyRadioQuerySchema', () => {
+  it('accepts up to three distinct supported genres', () => {
+    expect(
+      spotifyRadioQuerySchema.safeParse({
+        genres: 'alternative rock,indie pop,pop',
+      }).success,
+    ).toBe(true);
+    expect(
+      spotifyRadioQuerySchema.safeParse({
+        genres: 'alternative rock,indie pop,pop,rock',
+      }).success,
+    ).toBe(false);
+    expect(
+      spotifyRadioQuerySchema.safeParse({
+        genres: 'indie,indie',
+      }).success,
+    ).toBe(false);
+    expect(
+      spotifyRadioQuerySchema.safeParse({
+        genres: 'unknown genre',
+      }).success,
+    ).toBe(false);
   });
 });
 

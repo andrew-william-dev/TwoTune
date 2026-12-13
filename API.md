@@ -72,7 +72,7 @@ Returns service + DB liveness for Docker/monitoring.
 
 ### `PATCH /api/profile`
 - **Auth:** Required
-- **Body:** `{ displayName?, avatarColor?, timezone? }`
+- **Body:** `{ displayName?, avatarColor?, timezone? }`. `avatarColor` uses the shared avatar palette.
 - **200:** `{ user }`
 
 ---
@@ -129,6 +129,13 @@ Returns service + DB liveness for Docker/monitoring.
 - **200:** `{ items: [...], type }`
 - **403:** `SPOTIFY_NOT_CONNECTED` / `SPOTIFY_RECONNECT_REQUIRED`
 - **429:** `SPOTIFY_RATE_LIMITED` / `SPOTIFY_QUOTA_EXCEEDED`
+
+### `GET /api/spotify/radio`
+- **Auth + Space + Active Spotify Connection:** Required
+- **Query:** `genres` (comma-separated list of 1–3 supported radio genres)
+- **Behavior:** Searches up to 30 tracks per genre, interleaves results, and removes duplicates. Results are genre-based; the seed artist is not used as a filter.
+- **200:** `{ items: TrackDto[] }`
+- **400:** `VALIDATION_ERROR` for unsupported, duplicate, or too many genres
 
 ### `GET /api/spotify/resolve-url`
 - **Auth + Space + Active Spotify Connection:** Required

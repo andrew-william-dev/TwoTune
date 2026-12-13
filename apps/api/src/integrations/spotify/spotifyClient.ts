@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type {
   AlbumSearchDto,
   ArtistSearchDto,
+  RadioGenre,
   TrackArtist,
   TrackDto,
 } from '@twotune/shared';
@@ -37,6 +38,7 @@ export interface SpotifyAdapter {
   getTrack(userId: string, spotifyTrackId: string): Promise<TrackDto>;
   getAlbumTracks(userId: string, spotifyAlbumId: string): Promise<TrackDto[]>;
   getArtistTracks(userId: string, spotifyArtistId: string): Promise<TrackDto[]>;
+  getRadioTracks(userId: string, genres: RadioGenre[]): Promise<TrackDto[]>;
 }
 
 interface RawSpotifyImage {
@@ -500,10 +502,14 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
     return (page.items ?? []).filter(Boolean).map((t) => mapTrack(t, album));
   }
 
-  private async searchTrackPages(userId: string, query: string): Promise<TrackDto[]> {
+  private async searchTrackPages(
+    userId: string,
+    query: string,
+    maxPages = 5,
+  ): Promise<TrackDto[]> {
     const items: TrackDto[] = [];
     let total = Number.POSITIVE_INFINITY;
-    for (let page = 0; page < 5 && page * 10 < total; page += 1) {
+    for (let page = 0; page < maxPages && page * 10 < total; page += 1) {
       const result = await this.search(userId, {
         q: query,
         type: 'track',
@@ -514,6 +520,26 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
       items.push(...result.items);
       total = result.total ?? page * 10 + result.items.length;
       if (result.items.length < 10) break;
+    }
+    return items;
+  }
+
+  async getRadioTracks(userId: string, genres: RadioGenre[]): Promise<TrackDto[]> {
+    const genreResults = await Promise.all(
+      genres.map((genre) =>
+        this.searchTrackPages(userId, `genre:"${genre.replace(/"/g, '')}"`, 3),
+      ),
+    );
+    const items: TrackDto[] = [];
+    const seen = new Set<string>();
+    for (let index = 0; index < 30; index += 1) {
+      for (const tracks of genreResults) {
+        const track = tracks[index];
+        if (track && !seen.has(track.spotifyTrackId)) {
+          seen.add(track.spotifyTrackId);
+          items.push(track);
+        }
+      }
     }
     return items;
   }

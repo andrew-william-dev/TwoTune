@@ -56,6 +56,9 @@ function createMockSpotify(): SpotifyAdapter {
     async getArtistTracks() {
       return [MOCK_TRACK];
     },
+    async getRadioTracks() {
+      return [MOCK_TRACK];
+    },
   };
 }
 
@@ -183,6 +186,21 @@ describe('TwoTune API integration', () => {
     });
     expect(resolveRes.statusCode).toBe(200);
     expect(resolveRes.json().track.title).toBe('Nights');
+
+    const radioRes = await app.inject({
+      method: 'GET',
+      url: '/api/spotify/radio?genres=alternative%20rock,indie%20pop',
+      headers: { cookie: cookieA },
+    });
+    expect(radioRes.statusCode).toBe(200);
+    expect(radioRes.json().items).toEqual([MOCK_TRACK]);
+
+    const invalidRadioRes = await app.inject({
+      method: 'GET',
+      url: '/api/spotify/radio?genres=not-a-genre',
+      headers: { cookie: cookieA },
+    });
+    expect(invalidRadioRes.statusCode).toBe(400);
 
     const quotaRes = await app.inject({
       method: 'GET',
