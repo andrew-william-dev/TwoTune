@@ -32,6 +32,55 @@ describe('Spotify client', () => {
     });
   });
 
+  it('includes Spotify response diagnostics when an artist request fails', async () => {
+    const db = await createDatabase({ pgliteDir: 'memory://' });
+    closeDatabase = db.close;
+    await db.migrate();
+
+    const env = parseEnv({
+      NODE_ENV: 'test',
+      SPOTIFY_CLIENT_ID: 'test-client',
+      SPOTIFY_CLIENT_SECRET: 'test-secret',
+    });
+    const [user] = await db.db
+      .insert(users)
+      .values({
+        email: 'artist-error@test.com',
+        passwordHash: 'not-used',
+        displayName: 'Artist Error Test',
+      })
+      .returning({ id: users.id });
+    if (!user) throw new Error('Test user was not created.');
+    await db.db.insert(externalConnections).values({
+      userId: user.id,
+      provider: 'spotify',
+      providerUserId: 'spotify-artist-error-test',
+      accessTokenEnc: encryptSecret('test-access-token', env.SPOTIFY_TOKEN_ENCRYPTION_KEY),
+      tokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      scopes: 'user-read-private',
+      status: 'active',
+    });
+
+    const adapter = new HttpSpotifyAdapter(
+      db.db,
+      env,
+      async () =>
+        Response.json(
+          { error: { status: 502 } },
+          { status: 502, headers: { 'spotify-trace-id': 'test-trace-id' } },
+        ),
+    );
+
+    await expect(adapter.getArtistTracks(user.id, 'artist-error-id')).rejects.toMatchObject({
+      code: 'SPOTIFY_API_ERROR',
+      details: {
+        spotifyStatus: 502,
+        spotifyEndpoint: '/artists/artist-error-id',
+        spotifyTraceId: 'test-trace-id',
+      },
+    });
+  });
+
   it('builds a deduplicated radio pool from artist genres and artist tracks', async () => {
     const db = await createDatabase({ pgliteDir: 'memory://' });
     closeDatabase = db.close;

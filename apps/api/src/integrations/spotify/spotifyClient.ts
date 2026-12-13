@@ -393,10 +393,18 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
     }
 
     if (!res.ok) {
+      const details: Record<string, unknown> = {
+        spotifyStatus: res.status,
+        spotifyEndpoint: path.split('?')[0],
+      };
+      const spotifyTraceId = res.headers.get('spotify-trace-id');
+      if (spotifyTraceId) details.spotifyTraceId = spotifyTraceId;
+
       throw new AppError(
         502,
         'SPOTIFY_API_ERROR',
         `Spotify API returned status ${res.status}.`,
+        details,
       );
     }
 
@@ -490,23 +498,23 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
 
   async getArtistTracks(userId: string, spotifyArtistId: string): Promise<TrackDto[]> {
     const artist = await this.spotifyGet<RawSpotifyArtist>(userId, `/artists/${spotifyArtistId}`);
-    const artistSearch = await this.search(userId, {
-      q: `artist:"${artist.name}"`,
-      type: 'track',
-      limit: 50,
-    });
     const genres = [
       ...new Set((artist.genres ?? []).map((genre) => genre.trim()).filter(Boolean)),
     ].slice(0, 3);
-    const genreResults = await Promise.all(
-      genres.map((genre) =>
+    const [artistSearch, ...genreResults] = await Promise.all([
+      this.search(userId, {
+        q: `artist:"${artist.name}"`,
+        type: 'track',
+        limit: 50,
+      }),
+      ...genres.map((genre) =>
         this.search(userId, {
           q: `genre:"${genre.replace(/"/g, '')}"`,
           type: 'track',
           limit: 50,
         }),
       ),
-    );
+    ]);
     const genreTracks = genreResults.map((result) => (result.type === 'track' ? result.items : []));
     const items: TrackDto[] = [];
     const seen = new Set<string>();
