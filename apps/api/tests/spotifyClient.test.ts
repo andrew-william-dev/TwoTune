@@ -200,14 +200,14 @@ describe('Spotify client', () => {
       status: 'active',
     });
 
-    const track = (id: string, name: string) => ({
+    const track = (id: string, name: string, artistId = 'artist-pages-test') => ({
       id,
       name,
-      artists: [{ id: 'artist-pages-test', name: 'Paged Artist' }],
+      artists: [{ id: artistId, name: artistId === 'artist-pages-test' ? 'Paged Artist' : 'Other Artist' }],
       album: {
         id: 'album-pages-test',
         name: 'Paged Album',
-        artists: [{ id: 'artist-pages-test', name: 'Paged Artist' }],
+        artists: [{ id: artistId, name: artistId === 'artist-pages-test' ? 'Paged Artist' : 'Other Artist' }],
         images: [],
       },
       duration_ms: 180_000,
@@ -215,11 +215,15 @@ describe('Spotify client', () => {
       external_urls: { spotify: `https://open.spotify.com/track/${id}` },
     });
     const firstPage = Array.from({ length: 10 }, (_, index) =>
-      track(`a${String(index).padStart(21, '0')}`, `Paged Track ${index}`),
+      track(
+        `a${String(index).padStart(21, '0')}`,
+        `Paged Track ${index}`,
+        index === 0 ? 'another-artist' : 'artist-pages-test',
+      ),
     );
     const secondPage = [
       track('b000000000000000000000', 'Paged Track 10'),
-      track('b000000000000000000001', 'Paged Track 11'),
+      track('b000000000000000000001', 'Paged Track 11', 'another-artist'),
     ];
     const fetchFn = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
@@ -241,12 +245,17 @@ describe('Spotify client', () => {
 
     const items = await adapter.getArtistTracks(user.id, 'artist-pages-test');
 
-    expect(items).toHaveLength(12);
-    expect(
-      fetchFn.mock.calls
-        .map(([input]) => new URL(String(input)))
-        .filter((url) => url.pathname === '/v1/search')
-        .map((url) => url.searchParams.get('offset')),
-    ).toEqual(['0', '10']);
+    expect(items).toHaveLength(10);
+    expect(items.every((item) => item.artists.some((artist) => artist.id === 'artist-pages-test'))).toBe(
+      true,
+    );
+    const searchUrls = fetchFn.mock.calls
+      .map(([input]) => new URL(String(input)))
+      .filter((url) => url.pathname === '/v1/search');
+    expect(searchUrls.map((url) => url.searchParams.get('offset'))).toEqual(['0', '10']);
+    expect(searchUrls.map((url) => url.searchParams.get('q'))).toEqual([
+      'Paged Artist',
+      'Paged Artist',
+    ]);
   });
 });

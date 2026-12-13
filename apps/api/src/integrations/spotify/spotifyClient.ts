@@ -524,7 +524,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
       ...new Set((artist.genres ?? []).map((genre) => genre.trim()).filter(Boolean)),
     ].slice(0, 3);
     const [artistTracks, ...genreResults] = await Promise.all([
-      this.searchTrackPages(userId, `artist:"${artist.name}"`),
+      this.searchTrackPages(userId, artist.name),
       ...genres.map((genre) =>
         this.search(userId, {
           q: `genre:"${genre.replace(/"/g, '')}"`,
@@ -546,7 +546,10 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
       }
     }
     for (const track of artistTracks) {
-      if (!seen.has(track.spotifyTrackId)) {
+      if (
+        track.artists.some((trackArtist) => trackArtist.id === artist.id) &&
+        !seen.has(track.spotifyTrackId)
+      ) {
         seen.add(track.spotifyTrackId);
         items.push(track);
       }
