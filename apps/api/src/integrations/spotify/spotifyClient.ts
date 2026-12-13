@@ -415,7 +415,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
     userId: string,
     params: { q: string; type: 'track' | 'album' | 'artist'; limit: number },
   ) {
-    const clampedLimit = Math.min(Math.max(params.limit, 1), 50);
+    const clampedLimit = Math.min(Math.max(params.limit, 1), 10);
     const cacheKey = `${params.type}:${clampedLimit}:${params.q.toLowerCase()}`;
     const cached = this.searchCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {

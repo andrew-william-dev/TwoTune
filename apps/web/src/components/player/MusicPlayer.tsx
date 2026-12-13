@@ -242,7 +242,7 @@ export function MusicPlayerProvider({
     position: 0,
     duration: 0,
   });
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(() => Boolean(state.currentTrack));
   const [isGenerating, setIsGenerating] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [jamMode, setJamModeState] = useState(false);
@@ -274,6 +274,7 @@ export function MusicPlayerProvider({
   const selectTrack = useCallback(
     (track: TrackDto, resume: boolean) => {
       const controller = controllerRef.current;
+      setIsExpanded(true);
       if (controller) {
         controller.loadEntity(createEmbedUrl(track));
         if (resume) controller.resume();
@@ -317,6 +318,7 @@ export function MusicPlayerProvider({
         setPlaybackProgress({ position: 0, duration: 0 });
         setApiError(null);
         if (session.currentTrack) {
+          setIsExpanded(true);
           controllerRef.current?.loadEntity(createEmbedUrl(session.currentTrack));
           if (session.isPlaying) controllerRef.current?.resume();
           else controllerRef.current?.pause();
@@ -353,6 +355,7 @@ export function MusicPlayerProvider({
     personalStateRef.current = null;
     const track = previous?.currentTrack ?? null;
     if (track) {
+      setIsExpanded(true);
       controllerRef.current?.loadEntity(createEmbedUrl(track));
       if (personalWasPlayingRef.current) controllerRef.current?.resume();
       else controllerRef.current?.pause();
@@ -633,6 +636,7 @@ export function MusicPlayerProvider({
       const index = current.preferences.shuffle ? Math.floor(Math.random() * available.length) : 0;
       const nextTrack = available[index];
       if (!nextTrack) return;
+      setIsExpanded(true);
       controllerRef.current?.loadEntity(createEmbedUrl(nextTrack));
       controllerRef.current?.resume();
       endHandledForTrackRef.current = null;
@@ -753,6 +757,7 @@ export function MusicPlayerProvider({
           ? [...remaining, current.currentTrack]
           : remaining;
 
+      setIsExpanded(true);
       if (controllerRef.current) {
         controllerRef.current.loadEntity(createEmbedUrl(nextTrack));
         controllerRef.current.resume();

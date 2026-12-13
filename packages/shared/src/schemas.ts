@@ -33,7 +33,7 @@ export const joinSpaceSchema = z.object({
 export const spotifySearchQuerySchema = z.object({
   q: z.string().trim().min(2, 'Type at least 2 characters').max(100),
   type: z.enum(['track', 'album', 'artist']).default('track'),
-  limit: z.coerce.number().int().min(1).max(50).default(10),
+  limit: z.coerce.number().int().min(1).max(10).default(10),
 });
 
 export const createShareSchema = z.object({

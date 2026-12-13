@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { spotifySearchQuerySchema } from '../src/schemas.js';
 import { parseSpotifyResource, parseSpotifyTrackId } from '../src/spotify.js';
+
+describe('spotifySearchQuerySchema', () => {
+  it('rejects limits above Spotify’s current maximum', () => {
+    expect(spotifySearchQuerySchema.safeParse({ q: 'indie', limit: 10 }).success).toBe(true);
+    expect(spotifySearchQuerySchema.safeParse({ q: 'indie', limit: 11 }).success).toBe(false);
+  });
+});
 
 describe('parseSpotifyResource', () => {
   it('parses standard open.spotify.com track URLs with query parameters', () => {

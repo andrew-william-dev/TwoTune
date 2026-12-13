@@ -162,8 +162,8 @@ describe('MusicPlayer', () => {
     await waitFor(() => expect(screen.getByText('First Song')).toBeInTheDocument());
     await waitFor(() => expect(screen.getByTestId('upcoming')).toHaveTextContent('Third Song'));
     expect(screen.getByLabelText('Music player')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand player' }));
     expect(screen.getByRole('status', { name: 'Loading Spotify player' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse player' })).toBeInTheDocument();
     expect(document.querySelector('iframe')?.parentElement?.parentElement).toHaveClass(
       'relative',
       'mt-2',

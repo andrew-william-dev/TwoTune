@@ -168,6 +168,6 @@ describe('Spotify client', () => {
         .map(([input]) => new URL(String(input)))
         .filter((url) => url.pathname === '/v1/search')
         .map((url) => url.searchParams.get('limit')),
-    ).toEqual(['50', '50', '50']);
+    ).toEqual(['10', '10', '10']);
   });
 });
