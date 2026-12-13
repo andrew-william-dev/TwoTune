@@ -8,3 +8,4 @@ build
 playwright-report
 test-results
 coverage
+apps/web/dev-dist
