@@ -811,6 +811,25 @@ export function MusicPlayerProvider({
     const target = document.createElement('div');
     target.className = 'h-full w-full';
     container.appendChild(target);
+    const ensureEncryptedMediaPermission = () => {
+      const iframe = container.querySelector('iframe');
+      if (!iframe) return;
+
+      const permissions = (iframe.getAttribute('allow') ?? '')
+        .split(';')
+        .map((permission) => permission.trim())
+        .filter(Boolean);
+      if (
+        permissions.some(
+          (permission) => permission.split(/\s+/)[0] === 'encrypted-media',
+        )
+      ) {
+        return;
+      }
+      iframe.setAttribute('allow', [...permissions, 'encrypted-media'].join('; '));
+    };
+    const iframeObserver = new MutationObserver(ensureEncryptedMediaPermission);
+    iframeObserver.observe(container, { childList: true, subtree: true });
     void loadSpotifyIframeApi()
       .then((api) => {
         if (!active || controllerRef.current) return;
@@ -822,8 +841,10 @@ export function MusicPlayerProvider({
               controller.destroy();
               return;
             }
+            ensureEncryptedMediaPermission();
             controllerRef.current = controller;
             controller.addListener('ready', () => {
+              ensureEncryptedMediaPermission();
               setEmbedReady(true);
               if (pendingResumeRef.current) {
                 controller.resume();
@@ -883,6 +904,7 @@ export function MusicPlayerProvider({
         );
       })
       .catch((error: unknown) => {
+        iframeObserver.disconnect();
         if (active) {
           const message =
             error instanceof Error
@@ -895,6 +917,7 @@ export function MusicPlayerProvider({
 
     return () => {
       active = false;
+      iframeObserver.disconnect();
       if (target.parentNode === container) target.remove();
     };
   }, [advance, state.currentTrack, updateJamPlayback, userId]);

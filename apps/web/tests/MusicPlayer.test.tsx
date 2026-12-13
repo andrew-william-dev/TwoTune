@@ -159,6 +159,11 @@ describe('MusicPlayer', () => {
         },
       });
     });
+    await waitFor(() =>
+      expect(
+        document.querySelector('iframe')?.getAttribute('allow') ?? '',
+      ).toContain('encrypted-media'),
+    );
 
     await waitFor(() =>
       expect(screen.getByText('First Song')).toBeInTheDocument(),
