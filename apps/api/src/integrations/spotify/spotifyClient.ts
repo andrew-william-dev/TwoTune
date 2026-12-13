@@ -47,6 +47,7 @@ interface RawSpotifyImage {
 interface RawSpotifyArtist {
   id: string;
   name: string;
+  genres?: string[];
   images?: RawSpotifyImage[];
   external_urls?: { spotify?: string };
 }
@@ -406,7 +407,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
     userId: string,
     params: { q: string; type: 'track' | 'album' | 'artist'; limit: number },
   ) {
-    const clampedLimit = Math.min(Math.max(params.limit, 1), 10);
+    const clampedLimit = Math.min(Math.max(params.limit, 1), 50);
     const cacheKey = `${params.type}:${clampedLimit}:${params.q.toLowerCase()}`;
     const cached = this.searchCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
@@ -488,16 +489,44 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
   }
 
   async getArtistTracks(userId: string, spotifyArtistId: string): Promise<TrackDto[]> {
-    // Use search by artist name rather than deprecated /artists/{id}/top-tracks
-    const artist = await this.spotifyGet<RawSpotifyArtist>(
-      userId,
-      `/artists/${spotifyArtistId}`,
-    );
-    const result = await this.search(userId, {
+    const artist = await this.spotifyGet<RawSpotifyArtist>(userId, `/artists/${spotifyArtistId}`);
+    const artistSearch = await this.search(userId, {
       q: `artist:"${artist.name}"`,
       type: 'track',
-      limit: 10,
+      limit: 50,
     });
-    return result.type === 'track' ? result.items : [];
+    const genres = [
+      ...new Set((artist.genres ?? []).map((genre) => genre.trim()).filter(Boolean)),
+    ].slice(0, 3);
+    const genreResults = await Promise.all(
+      genres.map((genre) =>
+        this.search(userId, {
+          q: `genre:"${genre.replace(/"/g, '')}"`,
+          type: 'track',
+          limit: 50,
+        }),
+      ),
+    );
+    const genreTracks = genreResults.map((result) => (result.type === 'track' ? result.items : []));
+    const items: TrackDto[] = [];
+    const seen = new Set<string>();
+    for (let index = 0; index < 50; index += 1) {
+      for (const tracks of genreTracks) {
+        const track = tracks[index];
+        if (track && !seen.has(track.spotifyTrackId)) {
+          seen.add(track.spotifyTrackId);
+          items.push(track);
+        }
+      }
+    }
+    if (artistSearch.type === 'track') {
+      for (const track of artistSearch.items) {
+        if (!seen.has(track.spotifyTrackId)) {
+          seen.add(track.spotifyTrackId);
+          items.push(track);
+        }
+      }
+    }
+    return items;
   }
 }
