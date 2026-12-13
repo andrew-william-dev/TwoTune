@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type {
   AlbumSearchDto,
   ArtistSearchDto,
-  RadioGenre,
+  RadioGenreSource,
   TrackArtist,
   TrackDto,
 } from '@twotune/shared';
@@ -13,6 +13,12 @@ import { decryptSecret, encryptSecret } from '../../utils/crypto.js';
 import { AppError } from '../../utils/errors.js';
 
 export const SPOTIFY_SCOPES = 'user-read-private';
+const BROAD_RADIO_GENRES = ['pop', 'rock', 'indie'] as const;
+const MUSICBRAINZ_BASE_URL = 'https://musicbrainz.org/ws/2';
+const MUSICBRAINZ_USER_AGENT = 'TwoTune/0.1.0 (https://twotunes.staines.in)';
+const MUSICBRAINZ_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MUSICBRAINZ_NEGATIVE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const MUSICBRAINZ_ERROR_CACHE_TTL_MS = 5 * 60 * 1000;
 
 type SpotifySearchResult =
   | { type: 'track'; items: TrackDto[]; total?: number }
@@ -41,8 +47,8 @@ export interface SpotifyAdapter {
   getRadioTracks(
     userId: string,
     spotifyArtistId: string,
-    fallbackGenres?: RadioGenre[],
-  ): Promise<{ genres: string[]; items: TrackDto[]; needsGenreSelection: boolean }>;
+    spotifyTrackId?: string,
+  ): Promise<{ genres: string[]; items: TrackDto[]; genreSource: RadioGenreSource }>;
 }
 
 interface RawSpotifyImage {
@@ -78,6 +84,7 @@ interface RawSpotifyTrack {
   explicit?: boolean;
   uri?: string;
   external_urls?: { spotify?: string };
+  external_ids?: { isrc?: string };
 }
 
 function pickArtwork(images?: RawSpotifyImage[]): string | null {
@@ -115,8 +122,128 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
+interface MusicBrainzGenre {
+  name: string;
+  count?: number;
+}
+
+interface MusicBrainzRecordingSearch {
+  recordings?: Array<{ id?: string }>;
+}
+
+interface MusicBrainzRecording {
+  genres?: MusicBrainzGenre[];
+}
+
+const musicBrainzGenreCache = new Map<string, CacheEntry<string[]>>();
+const musicBrainzGenreInflight = new Map<string, Promise<string[]>>();
+let musicBrainzRequestQueue: Promise<void> = Promise.resolve();
+let musicBrainzLastRequestAt = 0;
+
+async function musicBrainzGet<T>(
+  fetchFn: typeof fetch,
+  url: string,
+): Promise<T> {
+  const request = musicBrainzRequestQueue.then(async () => {
+    const waitMs = Math.max(0, 1000 - (Date.now() - musicBrainzLastRequestAt));
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    try {
+      musicBrainzLastRequestAt = Date.now();
+      const response = await fetchFn(url, {
+        headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`MusicBrainz returned status ${response.status}.`);
+      }
+      return (await response.json()) as T;
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+  musicBrainzRequestQueue = request.then(
+    () => undefined,
+    () => undefined,
+  );
+  return request;
+}
+
+function getMusicBrainzGenres(
+  isrc: string,
+  fetchFn: typeof fetch,
+): Promise<string[]> {
+  const cacheEntry = musicBrainzGenreCache.get(isrc);
+  if (cacheEntry && cacheEntry.expiresAt > Date.now()) {
+    return Promise.resolve(cacheEntry.value);
+  }
+  const existingRequest = musicBrainzGenreInflight.get(isrc);
+  if (existingRequest) return existingRequest;
+
+  const lookup = (async () => {
+    const searchParams = new URLSearchParams({
+      query: `isrc:${isrc}`,
+      limit: '1',
+      fmt: 'json',
+    });
+    const search = await musicBrainzGet<MusicBrainzRecordingSearch>(
+      fetchFn,
+      `${MUSICBRAINZ_BASE_URL}/recording?${searchParams.toString()}`,
+    );
+    const recordingId = search.recordings?.[0]?.id;
+    if (!recordingId || !/^[0-9a-f-]{36}$/i.test(recordingId)) return [];
+
+    const genreParams = new URLSearchParams({ inc: 'genres', fmt: 'json' });
+    const recording = await musicBrainzGet<MusicBrainzRecording>(
+      fetchFn,
+      `${MUSICBRAINZ_BASE_URL}/recording/${recordingId}?${genreParams.toString()}`,
+    );
+    return [
+      ...new Set(
+        (recording.genres ?? [])
+          .filter((genre) => typeof genre.name === 'string')
+          .sort((left, right) => (right.count ?? 0) - (left.count ?? 0))
+          .map((genre) => genre.name.trim().toLowerCase())
+          .filter((genre) => genre.length > 0 && genre.length <= 60),
+      ),
+    ].slice(0, 3);
+  })();
+  const cacheGenres = (genres: string[], ttlMs: number) => {
+    if (musicBrainzGenreCache.size > 5000) musicBrainzGenreCache.clear();
+    musicBrainzGenreCache.set(isrc, {
+      value: genres,
+      expiresAt: Date.now() + ttlMs,
+    });
+    return genres;
+  };
+  const pending = lookup
+    .then((genres) =>
+      cacheGenres(
+        genres,
+        genres.length > 0
+          ? MUSICBRAINZ_CACHE_TTL_MS
+          : MUSICBRAINZ_NEGATIVE_CACHE_TTL_MS,
+      ),
+    )
+    .catch((error: unknown) => {
+      console.warn('Could not retrieve genre tags from MusicBrainz.', error);
+      return cacheGenres([], MUSICBRAINZ_ERROR_CACHE_TTL_MS);
+    })
+    .finally(() => {
+      musicBrainzGenreInflight.delete(isrc);
+    });
+
+  musicBrainzGenreInflight.set(isrc, pending);
+  return pending;
+}
+
 export class HttpSpotifyAdapter implements SpotifyAdapter {
   private readonly inflightRefreshes = new Map<string, Promise<string>>();
+  private readonly trackIsrcCache = new Map<string, CacheEntry<string | null>>();
   private readonly searchCache = new Map<
     string,
     CacheEntry<SpotifySearchResult>
@@ -528,27 +655,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
     return items;
   }
 
-  async getRadioTracks(
-    userId: string,
-    spotifyArtistId: string,
-    fallbackGenres?: RadioGenre[],
-  ) {
-    const artist = await this.spotifyGet<RawSpotifyArtist>(
-      userId,
-      `/artists/${spotifyArtistId}`,
-    );
-    const artistGenres = [
-      ...new Set(
-        (artist.genres ?? [])
-          .map((genre) => genre.trim().toLowerCase())
-          .filter(Boolean),
-      ),
-    ].slice(0, 3);
-    const genres = artistGenres.length ? artistGenres : (fallbackGenres ?? []);
-    if (genres.length === 0) {
-      return { genres, items: [], needsGenreSelection: true };
-    }
-
+  private async searchRadioGenres(userId: string, genres: string[]) {
     const genreResults = await Promise.all(
       genres.map((genre) =>
         this.searchTrackPages(userId, `genre:"${genre.replace(/"/g, '')}"`, 3),
@@ -565,7 +672,70 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
         }
       }
     }
-    return { genres, items, needsGenreSelection: false };
+    return items;
+  }
+
+  private async getTrackIsrc(userId: string, spotifyTrackId: string): Promise<string | null> {
+    const cached = this.trackIsrcCache.get(spotifyTrackId);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+    const track = await this.spotifyGet<RawSpotifyTrack>(
+      userId,
+      `/tracks/${spotifyTrackId}`,
+    );
+    const isrc = track.external_ids?.isrc?.trim().toUpperCase() ?? null;
+    const value = isrc && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc) ? isrc : null;
+    if (this.trackIsrcCache.size > 5000) this.trackIsrcCache.clear();
+    this.trackIsrcCache.set(spotifyTrackId, {
+      value,
+      expiresAt: Date.now() + MUSICBRAINZ_CACHE_TTL_MS,
+    });
+    return value;
+  }
+
+  async getRadioTracks(
+    userId: string,
+    spotifyArtistId: string,
+    spotifyTrackId?: string,
+  ) {
+    const artist = await this.spotifyGet<RawSpotifyArtist>(
+      userId,
+      `/artists/${spotifyArtistId}`,
+    );
+    let genres = [
+      ...new Set(
+        (artist.genres ?? [])
+          .map((genre) => genre.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    ].slice(0, 3);
+
+    let genreSource: RadioGenreSource = 'spotify';
+    if (genres.length === 0 && spotifyTrackId) {
+      try {
+        const isrc = await this.getTrackIsrc(userId, spotifyTrackId);
+        if (isrc) {
+          genres = await getMusicBrainzGenres(isrc, this.fetchFn);
+          if (genres.length > 0) genreSource = 'musicbrainz';
+        }
+      } catch (error) {
+        console.warn('Could not read the selected Spotify track ISRC.', error);
+      }
+    }
+
+    if (genres.length === 0) {
+      genres = [...BROAD_RADIO_GENRES];
+      genreSource = 'broad';
+    }
+
+    let items = await this.searchRadioGenres(userId, genres);
+    if (items.length < 10 && genreSource !== 'broad') {
+      genres = [...BROAD_RADIO_GENRES];
+      genreSource = 'broad';
+      items = await this.searchRadioGenres(userId, genres);
+    }
+
+    return { genres, items, genreSource };
   }
 
   async getArtistTracks(userId: string, spotifyArtistId: string): Promise<TrackDto[]> {

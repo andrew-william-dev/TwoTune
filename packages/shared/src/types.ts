@@ -52,6 +52,8 @@ export interface TrackDto {
   spotifyUri: string;
 }
 
+export type RadioGenreSource = 'spotify' | 'musicbrainz' | 'broad';
+
 export interface AlbumSearchDto {
   spotifyAlbumId: string;
   name: string;

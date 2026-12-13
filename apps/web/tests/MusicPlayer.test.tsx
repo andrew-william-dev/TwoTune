@@ -263,7 +263,9 @@ describe('MusicPlayer', () => {
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
-        '/api/spotify/radio?artistId=artist-1',
+        expect.stringMatching(
+          /^\/api\/spotify\/radio\?artistId=artist-1&spotifyTrackId=/,
+        ),
         expect.objectContaining({ credentials: 'include' }),
       );
       expect(controller.loadEntity).toHaveBeenCalledWith(
@@ -327,7 +329,7 @@ describe('MusicPlayer', () => {
       expect(screen.getByTestId('radio-upcoming')).not.toHaveTextContent('Second Song');
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/spotify/radio?artistId=artist-2',
+      `/api/spotify/radio?artistId=artist-2&spotifyTrackId=${NEW_SEED_TRACK.spotifyTrackId}`,
       expect.objectContaining({ credentials: 'include' }),
     );
 
@@ -335,7 +337,7 @@ describe('MusicPlayer', () => {
     await waitFor(() => expect(screen.getByText('jazz')).toBeInTheDocument());
   });
 
-  it('lets the user choose a per-song genre when Spotify has no artist genres', async () => {
+  it('automatically fills a broad radio when no song-specific genres are available', async () => {
     const stored = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => stored.get(key) ?? null,
@@ -346,16 +348,13 @@ describe('MusicPlayer', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path.startsWith('/api/spotify/radio?artistId=')) {
-        const hasGenre = path.includes('&genres=');
         return new Response(
           JSON.stringify(
-            hasGenre
-              ? {
-                  genres: ['alternative rock'],
-                  items: [TRACKS[2]!],
-                  needsGenreSelection: false,
-                }
-              : { genres: [], items: [], needsGenreSelection: true },
+            {
+              genres: ['pop', 'rock', 'indie'],
+              items: [TRACKS[2]!],
+              genreSource: 'broad',
+            },
           ),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
@@ -378,25 +377,20 @@ describe('MusicPlayer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start first radio' }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        '/api/spotify/radio?artistId=artist-1',
+        `/api/spotify/radio?artistId=artist-1&spotifyTrackId=${TRACKS[0]!.spotifyTrackId}`,
         expect.objectContaining({ credentials: 'include' }),
       ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('radio-upcoming')).toHaveTextContent('Third Song'),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Show radio details' }));
 
     expect(
-      await screen.findByText(/Spotify didn’t provide genre tags for this artist/),
+      await screen.findByText(/No song-specific tags were available, so this is a broad discovery mix/),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'alternative rock' }));
-
-    await waitFor(() =>
-      expect(screen.getByTestId('radio-upcoming')).toHaveTextContent('Third Song'),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/spotify/radio?artistId=artist-1&genres=alternative%20rock',
-      expect.objectContaining({ credentials: 'include' }),
-    );
-    expect(screen.getByText('alternative rock')).toBeInTheDocument();
+    expect(screen.getByText('pop')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'alternative rock' })).not.toBeInTheDocument();
   });
 
   it('starts a group jam and shares searched tracks without requiring a share', async () => {

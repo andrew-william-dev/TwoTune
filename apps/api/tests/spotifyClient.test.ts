@@ -305,6 +305,31 @@ describe('Spotify client', () => {
     const spotifyArtistId = 'aaaaaaaaaaaaaaaaaaaaaa';
     const fetchFn = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
+      if (url.pathname === '/v1/tracks/cccccccccccccccccccccc') {
+        return Response.json({
+          external_ids: { isrc: 'USRC17607839' },
+        });
+      }
+      if (url.pathname === '/v1/tracks/dddddddddddddddddddddd') {
+        return Response.json({
+          external_ids: { isrc: 'GBAYE0601699' },
+        });
+      }
+      if (url.hostname === 'musicbrainz.org' && url.pathname === '/ws/2/recording') {
+        return Response.json(
+          url.searchParams.get('query') === 'isrc:USRC17607839'
+            ? { recordings: [{ id: '12345678-1234-1234-1234-123456789abc' }] }
+            : { recordings: [] },
+        );
+      }
+      if (
+        url.hostname === 'musicbrainz.org' &&
+        url.pathname === '/ws/2/recording/12345678-1234-1234-1234-123456789abc'
+      ) {
+        return Response.json({
+          genres: [{ name: 'Alternative Rock', count: 8 }],
+        });
+      }
       if (url.pathname === '/v1/artists/bbbbbbbbbbbbbbbbbbbbbb') {
         return Response.json({
           id: 'bbbbbbbbbbbbbbbbbbbbbb',
@@ -363,33 +388,36 @@ describe('Spotify client', () => {
       '10',
     ]);
 
-    const emptyGenreRadio = await adapter.getRadioTracks(
+    const musicBrainzRadio = await adapter.getRadioTracks(
       user.id,
       'bbbbbbbbbbbbbbbbbbbbbb',
+      'cccccccccccccccccccccc',
     );
-    expect(emptyGenreRadio).toEqual({
-      genres: [],
-      items: [],
-      needsGenreSelection: true,
-    });
-    expect(
-      fetchFn.mock.calls.filter(
-        ([input]) => new URL(String(input)).pathname === '/v1/search',
-      ),
-    ).toHaveLength(4);
-
-    const manuallySeededRadio = await adapter.getRadioTracks(
-      user.id,
-      'bbbbbbbbbbbbbbbbbbbbbb',
-      ['alternative rock'],
-    );
-    expect(manuallySeededRadio.genres).toEqual(['alternative rock']);
-    expect(manuallySeededRadio.items).toHaveLength(11);
-    expect(manuallySeededRadio.needsGenreSelection).toBe(false);
+    expect(musicBrainzRadio.genreSource).toBe('musicbrainz');
+    expect(musicBrainzRadio.genres).toEqual(['alternative rock']);
+    expect(musicBrainzRadio.items).toHaveLength(11);
+    const musicBrainzRequests = fetchFn.mock.calls
+      .map(([input]) => new URL(String(input)))
+      .filter((url) => url.hostname === 'musicbrainz.org');
+    expect(musicBrainzRequests).toHaveLength(2);
     expect(
       fetchFn.mock.calls.filter(
         ([input]) => new URL(String(input)).pathname === '/v1/search',
       ),
     ).toHaveLength(6);
+
+    const broadRadio = await adapter.getRadioTracks(
+      user.id,
+      'bbbbbbbbbbbbbbbbbbbbbb',
+      'dddddddddddddddddddddd',
+    );
+    expect(broadRadio.genreSource).toBe('broad');
+    expect(broadRadio.genres).toEqual(['pop', 'rock', 'indie']);
+    expect(broadRadio.items.length).toBeGreaterThanOrEqual(10);
+    expect(
+      fetchFn.mock.calls.filter(
+        ([input]) => new URL(String(input)).pathname === '/v1/search',
+      ),
+    ).toHaveLength(10);
   });
 });

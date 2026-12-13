@@ -22,9 +22,8 @@ import {
   X,
 } from 'lucide-react';
 import {
-  RADIO_GENRES,
   type JamSessionDto,
-  type RadioGenre,
+  type RadioGenreSource,
   type TrackDto,
 } from '@twotune/shared';
 import { Button } from '@/components/ui/button';
@@ -48,7 +47,7 @@ interface PlayerState {
   upcoming: TrackDto[];
   history: TrackDto[];
   radioGenres: string[];
-  radioNeedsGenreSelection: boolean;
+  radioGenreSource: RadioGenreSource | null;
   preferences: MusicPlayerPreferences;
 }
 
@@ -146,7 +145,7 @@ function loadPlayerState(storageKey: string): PlayerState {
     upcoming: [],
     history: [],
     radioGenres: [],
-    radioNeedsGenreSelection: false,
+    radioGenreSource: null,
     preferences: DEFAULT_PREFERENCES,
   };
 
@@ -172,7 +171,12 @@ function loadPlayerState(storageKey: string): PlayerState {
             .filter((genre): genre is string => typeof genre === 'string')
             .slice(0, 3)
         : [],
-      radioNeedsGenreSelection: data.radioNeedsGenreSelection === true,
+      radioGenreSource:
+        data.radioGenreSource === 'spotify' ||
+        data.radioGenreSource === 'musicbrainz' ||
+        data.radioGenreSource === 'broad'
+          ? data.radioGenreSource
+          : null,
       preferences: {
         autoplayNext:
           typeof rawPreferences.autoplayNext === 'boolean'
@@ -236,7 +240,6 @@ export function MusicPlayerProvider({
   } | null>(null);
   const radioPrefillPromiseRef = useRef<{
     trackId: string;
-    requestKey: string;
     promise: Promise<TrackDto[]>;
   } | null>(null);
   const pendingResumeRef = useRef(false);
@@ -298,9 +301,7 @@ export function MusicPlayerProvider({
               (queued) => queued.spotifyTrackId !== track.spotifyTrackId,
             ),
         radioGenres: startNewRadio ? [] : previous.radioGenres,
-        radioNeedsGenreSelection: startNewRadio
-          ? false
-          : previous.radioNeedsGenreSelection,
+        radioGenreSource: startNewRadio ? null : previous.radioGenreSource,
         history:
           previous.currentTrack && previous.currentTrack.spotifyTrackId !== track.spotifyTrackId
             ? [...previous.history, previous.currentTrack].slice(-20)
@@ -344,9 +345,7 @@ export function MusicPlayerProvider({
         currentTrack: session.currentTrack,
         upcoming: session.upcoming,
         radioGenres: trackChanged ? [] : previous.radioGenres,
-        radioNeedsGenreSelection: trackChanged
-          ? false
-          : previous.radioNeedsGenreSelection,
+        radioGenreSource: trackChanged ? null : previous.radioGenreSource,
         history:
           trackChanged && previous.currentTrack
             ? [...previous.history, previous.currentTrack].slice(-20)
@@ -465,14 +464,12 @@ export function MusicPlayerProvider({
   );
 
   const prefillRadioQueue = useCallback(
-    (seedTrack: TrackDto, fallbackGenres?: RadioGenre[]): Promise<TrackDto[]> => {
+    (seedTrack: TrackDto): Promise<TrackDto[]> => {
       const inFlight = radioPrefillPromiseRef.current;
-      const requestKey = fallbackGenres?.join(',') ?? '';
       if (inFlight) {
-        return inFlight.trackId === seedTrack.spotifyTrackId &&
-          inFlight.requestKey === requestKey
+        return inFlight.trackId === seedTrack.spotifyTrackId
           ? inFlight.promise
-          : inFlight.promise.then(() => prefillRadioQueue(seedTrack, fallbackGenres));
+          : inFlight.promise.then(() => prefillRadioQueue(seedTrack));
       }
       if (
         !spotifyConnected ||
@@ -491,16 +488,12 @@ export function MusicPlayerProvider({
       setIsGenerating(true);
       const pending = (async () => {
         try {
-          const { genres, items, needsGenreSelection } = await apiFetch<{
+          const { genres, items, genreSource } = await apiFetch<{
             genres: string[];
             items: TrackDto[];
-            needsGenreSelection: boolean;
+            genreSource: RadioGenreSource;
           }>(
-            `/api/spotify/radio?artistId=${encodeURIComponent(artistId)}${
-              fallbackGenres?.length
-                ? `&genres=${encodeURIComponent(fallbackGenres.join(','))}`
-                : ''
-            }`,
+            `/api/spotify/radio?artistId=${encodeURIComponent(artistId)}&spotifyTrackId=${encodeURIComponent(seedTrack.spotifyTrackId)}`,
           );
           const current = stateRef.current;
           if (current.currentTrack?.spotifyTrackId !== seedTrack.spotifyTrackId) {
@@ -509,11 +502,8 @@ export function MusicPlayerProvider({
           updateState((previous) => ({
             ...previous,
             radioGenres: genres,
-            radioNeedsGenreSelection: needsGenreSelection,
+            radioGenreSource: genreSource,
           }));
-          if (needsGenreSelection) {
-            return [];
-          }
           if (items.length === 0) {
             pushToast(`Spotify found no tracks for ${genres.join(', ')}.`);
             return [];
@@ -569,7 +559,6 @@ export function MusicPlayerProvider({
       })();
       radioPrefillPromiseRef.current = {
         trackId: seedTrack.spotifyTrackId,
-        requestKey,
         promise: pending,
       };
       void pending.then(() => {
@@ -1448,45 +1437,30 @@ export function MusicPlayerProvider({
                 </div>
               </div>
               {state.radioGenres.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {state.radioGenres.map((genre) => (
-                    <span
-                      key={genre}
-                      className="rounded-full border border-violet-400/20 bg-violet-500/10 px-2.5 py-1 text-[10px] font-medium capitalize text-violet-100"
-                    >
-                      {genre}
-                    </span>
-                  ))}
-                </div>
-              ) : state.radioNeedsGenreSelection ? (
                 <div>
-                  <p className="mb-2 text-[11px] text-amber-200/90">
-                    Spotify didn’t provide genre tags for this artist. Choose a genre for this
-                    song to build its radio; a new song starts fresh.
+                  <p className="mb-2 text-[11px] text-[#A1A1B5]">
+                    {state.radioGenreSource === 'musicbrainz'
+                      ? 'Matched from this song’s MusicBrainz tags.'
+                      : state.radioGenreSource === 'broad'
+                        ? 'No song-specific tags were available, so this is a broad discovery mix.'
+                        : 'Using the artist’s Spotify genres.'}
                   </p>
-                  <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-1">
-                    {RADIO_GENRES.map((genre) => (
-                      <button
+                  <div className="flex flex-wrap gap-1.5">
+                    {state.radioGenres.map((genre) => (
+                      <span
                         key={genre}
-                        type="button"
-                        disabled={isGenerating || !state.currentTrack}
-                        onClick={() => {
-                          if (state.currentTrack) {
-                            void prefillRadioQueue(state.currentTrack, [genre]);
-                          }
-                        }}
-                        className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] font-medium capitalize text-[#A1A1B5] transition-colors hover:border-violet-400/40 hover:bg-violet-500/10 hover:text-violet-100 disabled:cursor-not-allowed disabled:opacity-45"
+                        className="rounded-full border border-violet-400/20 bg-violet-500/10 px-2.5 py-1 text-[10px] font-medium capitalize text-violet-100"
                       >
                         {genre}
-                      </button>
+                      </span>
                     ))}
                   </div>
                 </div>
               ) : (
                 <p className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11px] text-[#85859B]">
                   {isGenerating
-                    ? 'Finding genres from the current song…'
-                    : 'Genre tags will appear here when Spotify provides them for the current artist.'}
+                    ? 'Finding the best available genres and building radio…'
+                    : 'Genre radio will start when a song is playing.'}
                 </p>
               )}
             </section>

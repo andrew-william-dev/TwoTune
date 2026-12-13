@@ -190,7 +190,7 @@ export function registerSpotifyRoutes(
     return spotify.getRadioTracks(
       request.authUser!.id,
       parsed.data.artistId,
-      parsed.data.genres,
+      parsed.data.spotifyTrackId,
     );
   });
 

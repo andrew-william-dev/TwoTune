@@ -10,7 +10,7 @@ describe('spotifySearchQuerySchema', () => {
 });
 
 describe('spotifyRadioQuerySchema', () => {
-  it('requires a valid Spotify artist ID to seed dynamic radio', () => {
+  it('validates the artist and optional selected-track IDs for dynamic radio', () => {
     expect(
       spotifyRadioQuerySchema.safeParse({
         artistId: '4uLU6hMCjMI75M1A2tKUQC',
@@ -19,13 +19,13 @@ describe('spotifyRadioQuerySchema', () => {
     expect(
       spotifyRadioQuerySchema.safeParse({
         artistId: '4uLU6hMCjMI75M1A2tKUQC',
-        genres: 'indie pop,rock',
+        spotifyTrackId: '11dFghVXANMlKmJXsNCbNl',
       }).success,
     ).toBe(true);
     expect(
       spotifyRadioQuerySchema.safeParse({
         artistId: '4uLU6hMCjMI75M1A2tKUQC',
-        genres: 'indie pop,indie pop',
+        spotifyTrackId: 'short-id',
       }).success,
     ).toBe(false);
     expect(spotifyRadioQuerySchema.safeParse({ artistId: 'short-id' }).success).toBe(false);

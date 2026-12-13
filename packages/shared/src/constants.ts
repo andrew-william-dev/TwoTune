@@ -17,34 +17,6 @@ export const AVATAR_COLORS = [
 ] as const;
 export type AvatarColor = (typeof AVATAR_COLORS)[number];
 
-export const RADIO_GENRES = [
-  'alternative rock',
-  'ambient',
-  'blues',
-  'classical',
-  'country',
-  'dance',
-  'electronic',
-  'folk',
-  'funk',
-  'hip hop',
-  'house',
-  'indie',
-  'indie pop',
-  'jazz',
-  'latin',
-  'metal',
-  'pop',
-  'punk',
-  'reggae',
-  'r&b',
-  'rock',
-  'soul',
-  'techno',
-  'world music',
-] as const;
-export type RadioGenre = (typeof RADIO_GENRES)[number];
-
 export const STATS_RANGES = ['week', 'month', 'all'] as const;
 export type StatsRange = (typeof STATS_RANGES)[number];
 

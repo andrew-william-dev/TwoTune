@@ -60,7 +60,7 @@ function createMockSpotify(): SpotifyAdapter {
       return {
         genres: ['indie pop'],
         items: [MOCK_TRACK],
-        needsGenreSelection: false,
+        genreSource: 'spotify',
       };
     },
   };
@@ -193,13 +193,13 @@ describe('TwoTune API integration', () => {
 
     const radioRes = await app.inject({
       method: 'GET',
-      url: '/api/spotify/radio?artistId=2h93pZq0e7k5yf4dywlkpM',
+      url: '/api/spotify/radio?artistId=2h93pZq0e7k5yf4dywlkpM&spotifyTrackId=4uLU6hMCjMI75M1A2tKUQC',
       headers: { cookie: cookieA },
     });
     expect(radioRes.statusCode).toBe(200);
     expect(radioRes.json().items).toEqual([MOCK_TRACK]);
     expect(radioRes.json().genres).toEqual(['indie pop']);
-    expect(radioRes.json().needsGenreSelection).toBe(false);
+    expect(radioRes.json().genreSource).toBe('spotify');
 
     const invalidRadioRes = await app.inject({
       method: 'GET',
