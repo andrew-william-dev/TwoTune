@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   AVATAR_COLORS,
   FEED_FILTERS,
+  RADIO_GENRES,
   REACTION_EMOJIS,
   STATS_RANGES,
 } from './constants.js';
@@ -43,6 +44,17 @@ export const spotifySearchQuerySchema = z.object({
 
 export const spotifyRadioQuerySchema = z.object({
   artistId: z.string().regex(/^[A-Za-z0-9]{22}$/),
+  genres: z
+    .string()
+    .transform((value) => value.split(',').map((genre) => genre.trim()))
+    .pipe(
+      z
+        .array(z.enum(RADIO_GENRES))
+        .min(1)
+        .max(3)
+        .refine((genres) => new Set(genres).size === genres.length),
+    )
+    .optional(),
 });
 
 export const createShareSchema = z.object({

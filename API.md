@@ -132,11 +132,11 @@ Returns service + DB liveness for Docker/monitoring.
 
 ### `GET /api/spotify/radio`
 - **Auth + Space + Active Spotify Connection:** Required
-- **Query:** `artistId` (22-character Spotify artist ID from the selected song)
-- **Behavior:** Reads the seed artist's Spotify genres, searches up to 30 tracks per genre, interleaves results, and removes duplicates. Results are genre-based; the seed artist is not used as a filter.
-- **200:** `{ genres: string[], items: TrackDto[] }`
-- **Empty result:** If Spotify provides no genre tags for the seed artist, returns empty `genres` and `items` instead of silently falling back to artist-only tracks.
-- **400:** `VALIDATION_ERROR` for an invalid artist ID
+- **Query:** `artistId` (22-character Spotify artist ID from the selected song); optional `genres` (one to three comma-separated supported genre values)
+- **Behavior:** Uses the seed artist's Spotify genres when available, otherwise accepts the explicitly selected fallback genre(s). Searches up to 30 tracks per genre, interleaves results, and removes duplicates. Results are genre-based; the seed artist is not used as a filter.
+- **200:** `{ genres: string[], items: TrackDto[], needsGenreSelection: boolean }`
+- **Empty genre metadata:** Returns `needsGenreSelection: true` and empty `genres` and `items` when Spotify provides no genres and no fallback was selected.
+- **400:** `VALIDATION_ERROR` for an invalid artist ID or unsupported fallback genre
 
 ### `GET /api/spotify/resolve-url`
 - **Auth + Space + Active Spotify Connection:** Required

@@ -367,11 +367,29 @@ describe('Spotify client', () => {
       user.id,
       'bbbbbbbbbbbbbbbbbbbbbb',
     );
-    expect(emptyGenreRadio).toEqual({ genres: [], items: [] });
+    expect(emptyGenreRadio).toEqual({
+      genres: [],
+      items: [],
+      needsGenreSelection: true,
+    });
     expect(
       fetchFn.mock.calls.filter(
         ([input]) => new URL(String(input)).pathname === '/v1/search',
       ),
     ).toHaveLength(4);
+
+    const manuallySeededRadio = await adapter.getRadioTracks(
+      user.id,
+      'bbbbbbbbbbbbbbbbbbbbbb',
+      ['alternative rock'],
+    );
+    expect(manuallySeededRadio.genres).toEqual(['alternative rock']);
+    expect(manuallySeededRadio.items).toHaveLength(11);
+    expect(manuallySeededRadio.needsGenreSelection).toBe(false);
+    expect(
+      fetchFn.mock.calls.filter(
+        ([input]) => new URL(String(input)).pathname === '/v1/search',
+      ),
+    ).toHaveLength(6);
   });
 });

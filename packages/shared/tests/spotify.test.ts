@@ -16,6 +16,18 @@ describe('spotifyRadioQuerySchema', () => {
         artistId: '4uLU6hMCjMI75M1A2tKUQC',
       }).success,
     ).toBe(true);
+    expect(
+      spotifyRadioQuerySchema.safeParse({
+        artistId: '4uLU6hMCjMI75M1A2tKUQC',
+        genres: 'indie pop,rock',
+      }).success,
+    ).toBe(true);
+    expect(
+      spotifyRadioQuerySchema.safeParse({
+        artistId: '4uLU6hMCjMI75M1A2tKUQC',
+        genres: 'indie pop,indie pop',
+      }).success,
+    ).toBe(false);
     expect(spotifyRadioQuerySchema.safeParse({ artistId: 'short-id' }).success).toBe(false);
   });
 });

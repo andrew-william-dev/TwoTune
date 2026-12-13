@@ -22,7 +22,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  RADIO_GENRES,
   type JamSessionDto,
+  type RadioGenre,
   type TrackDto,
 } from '@twotune/shared';
 import { Button } from '@/components/ui/button';
@@ -46,6 +48,7 @@ interface PlayerState {
   upcoming: TrackDto[];
   history: TrackDto[];
   radioGenres: string[];
+  radioNeedsGenreSelection: boolean;
   preferences: MusicPlayerPreferences;
 }
 
@@ -143,6 +146,7 @@ function loadPlayerState(storageKey: string): PlayerState {
     upcoming: [],
     history: [],
     radioGenres: [],
+    radioNeedsGenreSelection: false,
     preferences: DEFAULT_PREFERENCES,
   };
 
@@ -168,6 +172,7 @@ function loadPlayerState(storageKey: string): PlayerState {
             .filter((genre): genre is string => typeof genre === 'string')
             .slice(0, 3)
         : [],
+      radioNeedsGenreSelection: data.radioNeedsGenreSelection === true,
       preferences: {
         autoplayNext:
           typeof rawPreferences.autoplayNext === 'boolean'
@@ -231,6 +236,7 @@ export function MusicPlayerProvider({
   } | null>(null);
   const radioPrefillPromiseRef = useRef<{
     trackId: string;
+    requestKey: string;
     promise: Promise<TrackDto[]>;
   } | null>(null);
   const pendingResumeRef = useRef(false);
@@ -292,6 +298,9 @@ export function MusicPlayerProvider({
               (queued) => queued.spotifyTrackId !== track.spotifyTrackId,
             ),
         radioGenres: startNewRadio ? [] : previous.radioGenres,
+        radioNeedsGenreSelection: startNewRadio
+          ? false
+          : previous.radioNeedsGenreSelection,
         history:
           previous.currentTrack && previous.currentTrack.spotifyTrackId !== track.spotifyTrackId
             ? [...previous.history, previous.currentTrack].slice(-20)
@@ -335,6 +344,9 @@ export function MusicPlayerProvider({
         currentTrack: session.currentTrack,
         upcoming: session.upcoming,
         radioGenres: trackChanged ? [] : previous.radioGenres,
+        radioNeedsGenreSelection: trackChanged
+          ? false
+          : previous.radioNeedsGenreSelection,
         history:
           trackChanged && previous.currentTrack
             ? [...previous.history, previous.currentTrack].slice(-20)
@@ -453,12 +465,14 @@ export function MusicPlayerProvider({
   );
 
   const prefillRadioQueue = useCallback(
-    (seedTrack: TrackDto): Promise<TrackDto[]> => {
+    (seedTrack: TrackDto, fallbackGenres?: RadioGenre[]): Promise<TrackDto[]> => {
       const inFlight = radioPrefillPromiseRef.current;
+      const requestKey = fallbackGenres?.join(',') ?? '';
       if (inFlight) {
-        return inFlight.trackId === seedTrack.spotifyTrackId
+        return inFlight.trackId === seedTrack.spotifyTrackId &&
+          inFlight.requestKey === requestKey
           ? inFlight.promise
-          : inFlight.promise.then(() => prefillRadioQueue(seedTrack));
+          : inFlight.promise.then(() => prefillRadioQueue(seedTrack, fallbackGenres));
       }
       if (
         !spotifyConnected ||
@@ -477,21 +491,27 @@ export function MusicPlayerProvider({
       setIsGenerating(true);
       const pending = (async () => {
         try {
-          const { genres, items } = await apiFetch<{
+          const { genres, items, needsGenreSelection } = await apiFetch<{
             genres: string[];
             items: TrackDto[];
+            needsGenreSelection: boolean;
           }>(
-            `/api/spotify/radio?artistId=${encodeURIComponent(artistId)}`,
+            `/api/spotify/radio?artistId=${encodeURIComponent(artistId)}${
+              fallbackGenres?.length
+                ? `&genres=${encodeURIComponent(fallbackGenres.join(','))}`
+                : ''
+            }`,
           );
           const current = stateRef.current;
           if (current.currentTrack?.spotifyTrackId !== seedTrack.spotifyTrackId) {
             return [];
           }
-          updateState((previous) => ({ ...previous, radioGenres: genres }));
-          if (genres.length === 0) {
-            pushToast(
-              `Spotify has no genre tags for ${seedTrack.artists[0]?.name ?? 'this artist'}, so it could not build a genre radio.`,
-            );
+          updateState((previous) => ({
+            ...previous,
+            radioGenres: genres,
+            radioNeedsGenreSelection: needsGenreSelection,
+          }));
+          if (needsGenreSelection) {
             return [];
           }
           if (items.length === 0) {
@@ -549,6 +569,7 @@ export function MusicPlayerProvider({
       })();
       radioPrefillPromiseRef.current = {
         trackId: seedTrack.spotifyTrackId,
+        requestKey,
         promise: pending,
       };
       void pending.then(() => {
@@ -1436,6 +1457,30 @@ export function MusicPlayerProvider({
                       {genre}
                     </span>
                   ))}
+                </div>
+              ) : state.radioNeedsGenreSelection ? (
+                <div>
+                  <p className="mb-2 text-[11px] text-amber-200/90">
+                    Spotify didn’t provide genre tags for this artist. Choose a genre for this
+                    song to build its radio; a new song starts fresh.
+                  </p>
+                  <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                    {RADIO_GENRES.map((genre) => (
+                      <button
+                        key={genre}
+                        type="button"
+                        disabled={isGenerating || !state.currentTrack}
+                        onClick={() => {
+                          if (state.currentTrack) {
+                            void prefillRadioQueue(state.currentTrack, [genre]);
+                          }
+                        }}
+                        className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] font-medium capitalize text-[#A1A1B5] transition-colors hover:border-violet-400/40 hover:bg-violet-500/10 hover:text-violet-100 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {genre}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <p className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11px] text-[#85859B]">

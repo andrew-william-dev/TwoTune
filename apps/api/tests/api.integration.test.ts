@@ -57,7 +57,11 @@ function createMockSpotify(): SpotifyAdapter {
       return [MOCK_TRACK];
     },
     async getRadioTracks() {
-      return { genres: ['indie pop'], items: [MOCK_TRACK] };
+      return {
+        genres: ['indie pop'],
+        items: [MOCK_TRACK],
+        needsGenreSelection: false,
+      };
     },
   };
 }
@@ -195,6 +199,7 @@ describe('TwoTune API integration', () => {
     expect(radioRes.statusCode).toBe(200);
     expect(radioRes.json().items).toEqual([MOCK_TRACK]);
     expect(radioRes.json().genres).toEqual(['indie pop']);
+    expect(radioRes.json().needsGenreSelection).toBe(false);
 
     const invalidRadioRes = await app.inject({
       method: 'GET',

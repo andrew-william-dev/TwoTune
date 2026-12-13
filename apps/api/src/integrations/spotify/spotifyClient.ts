@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type {
   AlbumSearchDto,
   ArtistSearchDto,
+  RadioGenre,
   TrackArtist,
   TrackDto,
 } from '@twotune/shared';
@@ -40,7 +41,8 @@ export interface SpotifyAdapter {
   getRadioTracks(
     userId: string,
     spotifyArtistId: string,
-  ): Promise<{ genres: string[]; items: TrackDto[] }>;
+    fallbackGenres?: RadioGenre[],
+  ): Promise<{ genres: string[]; items: TrackDto[]; needsGenreSelection: boolean }>;
 }
 
 interface RawSpotifyImage {
@@ -526,19 +528,26 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
     return items;
   }
 
-  async getRadioTracks(userId: string, spotifyArtistId: string) {
+  async getRadioTracks(
+    userId: string,
+    spotifyArtistId: string,
+    fallbackGenres?: RadioGenre[],
+  ) {
     const artist = await this.spotifyGet<RawSpotifyArtist>(
       userId,
       `/artists/${spotifyArtistId}`,
     );
-    const genres = [
+    const artistGenres = [
       ...new Set(
         (artist.genres ?? [])
           .map((genre) => genre.trim().toLowerCase())
           .filter(Boolean),
       ),
     ].slice(0, 3);
-    if (genres.length === 0) return { genres, items: [] };
+    const genres = artistGenres.length ? artistGenres : (fallbackGenres ?? []);
+    if (genres.length === 0) {
+      return { genres, items: [], needsGenreSelection: true };
+    }
 
     const genreResults = await Promise.all(
       genres.map((genre) =>
@@ -556,7 +565,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
         }
       }
     }
-    return { genres, items };
+    return { genres, items, needsGenreSelection: false };
   }
 
   async getArtistTracks(userId: string, spotifyArtistId: string): Promise<TrackDto[]> {
