@@ -56,6 +56,25 @@ const FOURTH_TRACK: TrackDto = {
   spotifyUri: 'spotify:track:5NV6Rdv1a3I2xwfVJd4HfB',
 };
 
+const NEW_SEED_TRACK: TrackDto = {
+  ...FOURTH_TRACK,
+  title: 'New Radio Seed',
+  artists: [{ id: 'artist-2', name: 'Second Artist' }],
+  primaryArtistName: 'Second Artist',
+};
+
+const JAZZ_RADIO_TRACK: TrackDto = {
+  ...TRACKS[1]!,
+  spotifyTrackId: 'bbbbbbbbbbbbbbbbbbbbbb',
+  title: 'Jazz Radio Song',
+  artists: [{ id: 'jazz-artist', name: 'Jazz Artist' }],
+  primaryArtistName: 'Jazz Artist',
+  albumId: 'jazz-album',
+  albumName: 'Jazz Album',
+  spotifyUrl: 'https://open.spotify.com/track/bbbbbbbbbbbbbbbbbbbbbb',
+  spotifyUri: 'spotify:track:bbbbbbbbbbbbbbbbbbbbbb',
+};
+
 function PlayerActions() {
   const { playNow, addToQueue, playNext, upcoming } = useMusicPlayer();
   return (
@@ -64,6 +83,19 @@ function PlayerActions() {
       <button onClick={() => addToQueue(TRACKS[1]!)}>Queue second</button>
       <button onClick={() => playNext(TRACKS[2]!)}>Play third next</button>
       <output data-testid="upcoming">{upcoming.map((track) => track.title).join(',')}</output>
+    </div>
+  );
+}
+
+function RadioSessionActions() {
+  const { playNow, upcoming, currentTrack, openQueue } = useMusicPlayer();
+  return (
+    <div>
+      <button onClick={() => playNow(TRACKS[0]!)}>Start first radio</button>
+      <button onClick={() => playNow(NEW_SEED_TRACK)}>Start new radio</button>
+      <button onClick={openQueue}>Show radio details</button>
+      <output data-testid="radio-current">{currentTrack?.title ?? ''}</output>
+      <output data-testid="radio-upcoming">{upcoming.map((track) => track.title).join(',')}</output>
     </div>
   );
 }
@@ -95,8 +127,9 @@ describe('MusicPlayer', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const path = String(input);
-        const payload = path.startsWith('/api/spotify/radio?genres=')
+        const payload = path.startsWith('/api/spotify/radio?artistId=')
           ? {
+              genres: ['indie pop'],
               items: radioRequestCount++ === 0 ? [TRACKS[2]] : [FOURTH_TRACK],
             }
           : { jam: null };
@@ -183,8 +216,7 @@ describe('MusicPlayer', () => {
     expect(radioRequestCount).toBe(2);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open queue with 3 upcoming songs' }));
-    fireEvent.click(screen.getByRole('button', { name: 'alternative rock' }));
-    fireEvent.click(screen.getByRole('button', { name: 'rock' }));
+    expect(screen.getByText('indie pop')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Move Second Song up in queue' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move Second Song up in queue' }));
     fireEvent.click(screen.getByRole('button', { name: 'Shuffle' }));
@@ -195,7 +227,6 @@ describe('MusicPlayer', () => {
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('twotune:music-player:user-one') ?? '{}');
       expect(saved.preferences.shuffle).toBe(true);
-      expect(saved.preferences.radioGenres).toEqual(['indie pop', 'pop', 'rock']);
       expect(saved.upcoming.map((track: TrackDto) => track.title)).toEqual([
         'Second Song',
         'Third Song',
@@ -209,7 +240,7 @@ describe('MusicPlayer', () => {
       'fetch',
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ items: [TRACKS[2]] }), {
+          new Response(JSON.stringify({ genres: ['indie pop'], items: [TRACKS[2]] }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           }),
@@ -232,7 +263,7 @@ describe('MusicPlayer', () => {
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
-        '/api/spotify/radio?genres=indie%20pop%2Cpop%2Crock',
+        '/api/spotify/radio?artistId=artist-1',
         expect.objectContaining({ credentials: 'include' }),
       );
       expect(controller.loadEntity).toHaveBeenCalledWith(
@@ -243,6 +274,65 @@ describe('MusicPlayer', () => {
     cleanup();
     expect(controller.destroy).toHaveBeenCalled();
     expect(embedFrame).toBeNull();
+  });
+
+  it('clears the previous queue and rebuilds radio from the newly selected song genres', async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+      clear: () => stored.clear(),
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.startsWith('/api/spotify/radio?artistId=artist-1')) {
+        return new Response(
+          JSON.stringify({ genres: ['indie pop'], items: [TRACKS[1]!, TRACKS[2]!] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (path.startsWith('/api/spotify/radio?artistId=artist-2')) {
+        return new Response(
+          JSON.stringify({ genres: ['jazz'], items: [JAZZ_RADIO_TRACK] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ jam: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ToastProvider>
+        <MusicPlayerProvider userId="user-one" spotifyConnected>
+          <RadioSessionActions />
+        </MusicPlayerProvider>
+      </ToastProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start first radio' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('radio-upcoming')).toHaveTextContent(
+        'Second Song,Third Song',
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Start new radio' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('radio-current')).toHaveTextContent('New Radio Seed');
+      expect(screen.getByTestId('radio-upcoming')).toHaveTextContent('Jazz Radio Song');
+      expect(screen.getByTestId('radio-upcoming')).not.toHaveTextContent('Second Song');
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/spotify/radio?artistId=artist-2',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show radio details' }));
+    await waitFor(() => expect(screen.getByText('jazz')).toBeInTheDocument());
   });
 
   it('starts a group jam and shares searched tracks without requiring a share', async () => {
@@ -273,8 +363,8 @@ describe('MusicPlayer', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (path.startsWith('/api/spotify/radio?genres=')) {
-        return new Response(JSON.stringify({ items: [TRACKS[1]] }), {
+      if (path.startsWith('/api/spotify/radio?artistId=')) {
+        return new Response(JSON.stringify({ genres: ['indie pop'], items: [TRACKS[1]] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });

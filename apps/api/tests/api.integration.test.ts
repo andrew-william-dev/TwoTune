@@ -57,7 +57,7 @@ function createMockSpotify(): SpotifyAdapter {
       return [MOCK_TRACK];
     },
     async getRadioTracks() {
-      return [MOCK_TRACK];
+      return { genres: ['indie pop'], items: [MOCK_TRACK] };
     },
   };
 }
@@ -189,15 +189,16 @@ describe('TwoTune API integration', () => {
 
     const radioRes = await app.inject({
       method: 'GET',
-      url: '/api/spotify/radio?genres=alternative%20rock,indie%20pop',
+      url: '/api/spotify/radio?artistId=2h93pZq0e7k5yf4dywlkpM',
       headers: { cookie: cookieA },
     });
     expect(radioRes.statusCode).toBe(200);
     expect(radioRes.json().items).toEqual([MOCK_TRACK]);
+    expect(radioRes.json().genres).toEqual(['indie pop']);
 
     const invalidRadioRes = await app.inject({
       method: 'GET',
-      url: '/api/spotify/radio?genres=not-a-genre',
+      url: '/api/spotify/radio?artistId=not-a-spotify-id',
       headers: { cookie: cookieA },
     });
     expect(invalidRadioRes.statusCode).toBe(400);
@@ -303,6 +304,20 @@ describe('TwoTune API integration', () => {
     expect(hostPlayback.json().jam.upcoming[0].title).toBe(
       'Second search-only track',
     );
+
+    const newJamRadio = await app.inject({
+      method: 'POST',
+      url: '/api/jam/playback',
+      headers: { cookie: cookieA },
+      payload: {
+        track: secondSearchOnlyTrack,
+        isPlaying: true,
+        clearUpcoming: true,
+      },
+    });
+    expect(newJamRadio.statusCode).toBe(200);
+    expect(newJamRadio.json().jam.currentTrack.title).toBe('Second search-only track');
+    expect(newJamRadio.json().jam.upcoming).toEqual([]);
 
     const pausedJam = await app.inject({
       method: 'POST',

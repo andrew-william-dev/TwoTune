@@ -165,6 +165,7 @@ export function registerJamRoutes(
                 ),
               }
             : {}),
+          ...(parsed.data.clearUpcoming ? { upcoming: [] } : {}),
           isPlaying: parsed.data.isPlaying,
           revision: session.revision + 1,
           updatedAt: new Date(),

@@ -10,27 +10,13 @@ describe('spotifySearchQuerySchema', () => {
 });
 
 describe('spotifyRadioQuerySchema', () => {
-  it('accepts up to three distinct supported genres', () => {
+  it('requires a valid Spotify artist ID to seed dynamic radio', () => {
     expect(
       spotifyRadioQuerySchema.safeParse({
-        genres: 'alternative rock,indie pop,pop',
+        artistId: '4uLU6hMCjMI75M1A2tKUQC',
       }).success,
     ).toBe(true);
-    expect(
-      spotifyRadioQuerySchema.safeParse({
-        genres: 'alternative rock,indie pop,pop,rock',
-      }).success,
-    ).toBe(false);
-    expect(
-      spotifyRadioQuerySchema.safeParse({
-        genres: 'indie,indie',
-      }).success,
-    ).toBe(false);
-    expect(
-      spotifyRadioQuerySchema.safeParse({
-        genres: 'unknown genre',
-      }).success,
-    ).toBe(false);
+    expect(spotifyRadioQuerySchema.safeParse({ artistId: 'short-id' }).success).toBe(false);
   });
 });
 

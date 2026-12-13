@@ -183,12 +183,11 @@ export function registerSpotifyRoutes(
   app.get('/api/spotify/radio', { preHandler: [requireSpace] }, async (request) => {
     const parsed = spotifyRadioQuerySchema.safeParse(request.query);
     if (!parsed.success) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid radio genres.', {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid radio seed artist ID.', {
         issues: parsed.error.flatten(),
       });
     }
-    const items = await spotify.getRadioTracks(request.authUser!.id, parsed.data.genres);
-    return { items };
+    return spotify.getRadioTracks(request.authUser!.id, parsed.data.artistId);
   });
 
   app.get('/api/spotify/resolve-url', { preHandler: [requireSpace] }, async (request) => {

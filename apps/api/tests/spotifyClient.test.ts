@@ -259,7 +259,7 @@ describe('Spotify client', () => {
     ]);
   });
 
-  it('builds a paginated radio pool from selected genres without artist filtering', async () => {
+  it('derives a paginated radio pool from the seed artist genres without artist filtering', async () => {
     const db = await createDatabase({ pgliteDir: 'memory://' });
     closeDatabase = db.close;
     await db.migrate();
@@ -302,8 +302,23 @@ describe('Spotify client', () => {
       uri: `spotify:track:${id}`,
       external_urls: { spotify: `https://open.spotify.com/track/${id}` },
     });
+    const spotifyArtistId = 'aaaaaaaaaaaaaaaaaaaaaa';
     const fetchFn = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
+      if (url.pathname === '/v1/artists/bbbbbbbbbbbbbbbbbbbbbb') {
+        return Response.json({
+          id: 'bbbbbbbbbbbbbbbbbbbbbb',
+          name: 'Artist Without Genre Data',
+          genres: [],
+        });
+      }
+      if (url.pathname === `/v1/artists/${spotifyArtistId}`) {
+        return Response.json({
+          id: spotifyArtistId,
+          name: 'Radio Seed Artist',
+          genres: ['indie pop', 'rock'],
+        });
+      }
       const query = url.searchParams.get('q') ?? '';
       const offset = Number(url.searchParams.get('offset'));
       const genre = query.includes('indie pop') ? 'Indie' : 'Rock';
@@ -321,17 +336,19 @@ describe('Spotify client', () => {
     });
     const adapter = new HttpSpotifyAdapter(db.db, env, fetchFn);
 
-    const items = await adapter.getRadioTracks(user.id, ['indie pop', 'rock']);
+    const radio = await adapter.getRadioTracks(user.id, spotifyArtistId);
 
-    expect(items).toHaveLength(22);
-    expect(items.slice(0, 4).map((item) => item.title)).toEqual([
+    expect(radio.genres).toEqual(['indie pop', 'rock']);
+    expect(radio.items).toHaveLength(22);
+    expect(radio.items.slice(0, 4).map((item) => item.title)).toEqual([
       'Indie Track 0',
       'Rock Track 0',
       'Indie Track 1',
       'Rock Track 1',
     ]);
-    expect(items.at(-2)?.title).toBe('Indie Track 10');
-    expect(items.at(-1)?.title).toBe('Rock Track 10');
+    expect(radio.items.at(-2)?.title).toBe('Indie Track 10');
+    expect(radio.items.at(-1)?.title).toBe('Rock Track 10');
+    expect(radio.items.every((item) => item.artists[0]?.id === 'any-artist')).toBe(true);
     const searchUrls = fetchFn.mock.calls
       .map(([input]) => new URL(String(input)))
       .filter((url) => url.pathname === '/v1/search');
@@ -345,5 +362,16 @@ describe('Spotify client', () => {
       '10',
       '10',
     ]);
+
+    const emptyGenreRadio = await adapter.getRadioTracks(
+      user.id,
+      'bbbbbbbbbbbbbbbbbbbbbb',
+    );
+    expect(emptyGenreRadio).toEqual({ genres: [], items: [] });
+    expect(
+      fetchFn.mock.calls.filter(
+        ([input]) => new URL(String(input)).pathname === '/v1/search',
+      ),
+    ).toHaveLength(4);
   });
 });
