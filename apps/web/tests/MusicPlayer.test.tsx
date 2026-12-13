@@ -94,13 +94,22 @@ describe('MusicPlayer', () => {
 
   it('keeps a personal editable queue and persists playback preferences', async () => {
     const stored = new Map<string, string>();
+    let embedFrame: HTMLIFrameElement | null = null;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(JSON.stringify({ jam: null }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+      vi.fn(
+        async (input: RequestInfo | URL) =>
+          new Response(
+            JSON.stringify(
+              String(input).startsWith('/api/spotify/artists/')
+                ? { items: [TRACKS[2]] }
+                : { jam: null },
+            ),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
       ),
     );
     let playbackUpdate:
@@ -119,7 +128,11 @@ describe('MusicPlayer', () => {
       resume: vi.fn(),
       pause: vi.fn(),
       restart: vi.fn(),
-      destroy: vi.fn(),
+      destroy: vi.fn(() => {
+        if (embedFrame?.parentNode)
+          embedFrame.parentNode.removeChild(embedFrame);
+        embedFrame = null;
+      }),
       addListener: vi.fn((event: string, listener: typeof playbackUpdate) => {
         if (event === 'ready') listener?.({});
         if (event === 'playback_update') playbackUpdate = listener;
@@ -138,8 +151,10 @@ describe('MusicPlayer', () => {
     await waitFor(() => expect(window.onSpotifyIframeApiReady).toBeDefined());
     act(() => {
       window.onSpotifyIframeApiReady?.({
-        createController: (_element, options, callback) => {
+        createController: (element, options, callback) => {
           expect(options.url).toContain('/track/4uLU6hMCjMI75M1A2tKUQC');
+          embedFrame = document.createElement('iframe');
+          element.parentNode?.replaceChild(embedFrame, element);
           callback(controller);
         },
       });
@@ -147,6 +162,9 @@ describe('MusicPlayer', () => {
 
     await waitFor(() =>
       expect(screen.getByText('First Song')).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('upcoming')).toHaveTextContent('Third Song'),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Expand player' }));
     expect(
@@ -186,17 +204,24 @@ describe('MusicPlayer', () => {
 
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(JSON.stringify({ items: [TRACKS[2]] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ items: [TRACKS[2]] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
       ),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Clear queue' }));
     act(() => {
       playbackUpdate?.({
-        data: { isPaused: true, duration: 200_000, position: 199_000 },
+        data: { isPaused: false, duration: 30_000, position: 10_000 },
+      });
+    });
+    expect(screen.getByText(/Preview only/)).toBeInTheDocument();
+    act(() => {
+      playbackUpdate?.({
+        data: { isPaused: true, duration: 30_000, position: 29_000 },
       });
     });
 
@@ -210,6 +235,9 @@ describe('MusicPlayer', () => {
       );
     });
     expect(screen.getAllByText('Third Song')).toHaveLength(2);
+    cleanup();
+    expect(controller.destroy).toHaveBeenCalled();
+    expect(embedFrame).toBeNull();
   });
 
   it('starts a group jam and shares searched tracks without requiring a share', async () => {
@@ -237,6 +265,12 @@ describe('MusicPlayer', () => {
         const method = init?.method ?? 'GET';
         if (path === '/api/jam' && method === 'GET') {
           return new Response(JSON.stringify({ jam }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (path.startsWith('/api/spotify/artists/')) {
+          return new Response(JSON.stringify({ items: [TRACKS[1]] }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
@@ -326,6 +360,11 @@ describe('MusicPlayer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play searched track' }));
     await waitFor(() =>
       expect(screen.getByTestId('jam-current')).toHaveTextContent('First Song'),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('jam-upcoming')).toHaveTextContent(
+        'Second Song',
+      ),
     );
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/jam/queue',

@@ -221,9 +221,12 @@ export function MusicPlayerProvider({
   );
   const stateRef = useRef(state);
   const controllerRef = useRef<SpotifyEmbedController | null>(null);
-  const playerElementRef = useRef<HTMLDivElement>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
   const endHandledForTrackRef = useRef<string | null>(null);
-  const generationInFlightRef = useRef(false);
+  const radioPrefillPromiseRef = useRef<{
+    trackId: string;
+    promise: Promise<TrackDto[]>;
+  } | null>(null);
   const pendingResumeRef = useRef(false);
   const jamModeRef = useRef(false);
   const jamSessionRef = useRef<JamSessionDto | null>(null);
@@ -233,6 +236,11 @@ export function MusicPlayerProvider({
   const [apiError, setApiError] = useState<string | null>(null);
   const [embedReady, setEmbedReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [previewOnly, setPreviewOnly] = useState(false);
+  const [playbackProgress, setPlaybackProgress] = useState({
+    position: 0,
+    duration: 0,
+  });
   const [isExpanded, setIsExpanded] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
@@ -275,6 +283,8 @@ export function MusicPlayerProvider({
       pendingResumeRef.current = resume && !controller;
       endHandledForTrackRef.current = null;
       setIsPlaying(resume);
+      setPreviewOnly(false);
+      setPlaybackProgress({ position: 0, duration: 0 });
       updateState((previous) => ({
         ...previous,
         currentTrack: track,
@@ -302,6 +312,9 @@ export function MusicPlayerProvider({
         previousTrack?.spotifyTrackId !== session.currentTrack?.spotifyTrackId;
       if (trackChanged) {
         endHandledForTrackRef.current = null;
+        setPreviewOnly(false);
+        setPlaybackProgress({ position: 0, duration: 0 });
+        setApiError(null);
         if (session.currentTrack) {
           controllerRef.current?.loadEntity(createEmbedUrl(session.currentTrack));
           if (session.isPlaying) controllerRef.current?.resume();
@@ -346,6 +359,9 @@ export function MusicPlayerProvider({
     }
     setIsPlaying(Boolean(track && personalWasPlayingRef.current));
     endHandledForTrackRef.current = null;
+    setPreviewOnly(false);
+    setPlaybackProgress({ position: 0, duration: 0 });
+    setApiError(null);
     if (previous) updateState(() => previous);
     personalWasPlayingRef.current = false;
   }, [setJamMode, updateState]);
@@ -440,6 +456,126 @@ export function MusicPlayerProvider({
     [applyJamSession],
   );
 
+  const prefillArtistRadio = useCallback(
+    (seedTrack: TrackDto): Promise<TrackDto[]> => {
+      const inFlight = radioPrefillPromiseRef.current;
+      if (inFlight) {
+        return inFlight.trackId === seedTrack.spotifyTrackId
+          ? inFlight.promise
+          : inFlight.promise.then(() => prefillArtistRadio(seedTrack));
+      }
+      if (
+        !spotifyConnected ||
+        !stateRef.current.preferences.autoFillQueue ||
+        (jamModeRef.current && jamSessionRef.current?.hostUserId !== userId)
+      ) {
+        return Promise.resolve([]);
+      }
+
+      const artistId = seedTrack.artists.find((artist) => artist.id)?.id;
+      if (!artistId) {
+        pushToast('Spotify could not identify an artist for this track.');
+        return Promise.resolve([]);
+      }
+
+      setIsGenerating(true);
+      const pending = (async () => {
+        try {
+          const { items } = await apiFetch<{ items: TrackDto[] }>(
+            `/api/spotify/artists/${encodeURIComponent(artistId)}/tracks`,
+          );
+          const current = stateRef.current;
+          if (
+            current.currentTrack?.spotifyTrackId !== seedTrack.spotifyTrackId
+          ) {
+            return [];
+          }
+
+          const excluded = new Set([
+            seedTrack.spotifyTrackId,
+            ...current.upcoming.map((track) => track.spotifyTrackId),
+            ...current.history.map((track) => track.spotifyTrackId),
+          ]);
+          const candidates = items
+            .filter((track) => !excluded.has(track.spotifyTrackId))
+            .slice(0, 10);
+
+          if (jamModeRef.current) {
+            for (const track of candidates) {
+              if (
+                jamSessionRef.current?.hostUserId !== userId ||
+                !jamModeRef.current ||
+                stateRef.current.currentTrack?.spotifyTrackId !==
+                  seedTrack.spotifyTrackId
+              ) {
+                return [];
+              }
+              await queueJamTrack(track, 'end');
+            }
+            return candidates;
+          }
+
+          updateState((previous) => {
+            const queued = new Set([
+              previous.currentTrack?.spotifyTrackId,
+              ...previous.upcoming.map((track) => track.spotifyTrackId),
+            ]);
+            const additions = candidates.filter(
+              (track) => !queued.has(track.spotifyTrackId),
+            );
+            if (additions.length === 0) return previous;
+            return {
+              ...previous,
+              upcoming: [...previous.upcoming, ...additions],
+            };
+          });
+          return candidates;
+        } catch (error) {
+          console.error('Could not prefill the artist-radio queue.', error);
+          pushToast(
+            error instanceof ApiClientError
+              ? error.message
+              : 'Could not find more tracks for this artist.',
+          );
+          return [];
+        } finally {
+          setIsGenerating(false);
+        }
+      })();
+      radioPrefillPromiseRef.current = {
+        trackId: seedTrack.spotifyTrackId,
+        promise: pending,
+      };
+      void pending.then(() => {
+        if (radioPrefillPromiseRef.current?.promise === pending)
+          radioPrefillPromiseRef.current = null;
+      });
+      return pending;
+    },
+    [pushToast, queueJamTrack, spotifyConnected, updateState, userId],
+  );
+
+  useEffect(() => {
+    if (
+      state.currentTrack &&
+      state.upcoming.length === 0 &&
+      state.preferences.autoFillQueue &&
+      spotifyConnected &&
+      (!jamMode || jamSession?.hostUserId === userId)
+    ) {
+      void prefillArtistRadio(state.currentTrack);
+    }
+  }, [
+    jamMode,
+    jamSession?.hostUserId,
+    prefillArtistRadio,
+    spotifyConnected,
+    state.currentTrack,
+    state.preferences.autoFillQueue,
+    state.upcoming.length,
+    userId,
+  ]);
+
   useEffect(() => {
     if (!jamMode || !spaceId) return;
     let active = true;
@@ -477,78 +613,53 @@ export function MusicPlayerProvider({
 
   const generateArtistRadio = useCallback(
     async (seedTrack: TrackDto) => {
-      if (generationInFlightRef.current) return;
       if (!spotifyConnected) {
         pushToast('Connect Spotify to generate an artist-radio queue.');
         return;
       }
 
-      const artistId = seedTrack.artists.find((artist) => artist.id)?.id;
-      if (!artistId) {
-        pushToast('Spotify could not identify an artist for this track.');
+      const generatedTracks = await prefillArtistRadio(seedTrack);
+      const current = stateRef.current;
+      if (current.currentTrack?.spotifyTrackId !== seedTrack.spotifyTrackId)
+        return;
+      const available =
+        current.upcoming.length > 0
+          ? current.upcoming
+          : generatedTracks.filter(
+              (track) =>
+                track.spotifyTrackId !== current.currentTrack?.spotifyTrackId &&
+                !current.history.some(
+                  (played) => played.spotifyTrackId === track.spotifyTrackId,
+                ),
+            );
+      if (available.length === 0) {
+        pushToast('No more tracks were found for this artist.');
         return;
       }
 
-      generationInFlightRef.current = true;
-      setIsGenerating(true);
-      try {
-        const { items } = await apiFetch<{ items: TrackDto[] }>(
-          `/api/spotify/artists/${encodeURIComponent(artistId)}/tracks`,
-        );
-        const current = stateRef.current;
-        if (current.currentTrack?.spotifyTrackId !== seedTrack.spotifyTrackId)
-          return;
-
-        const excluded = new Set([
-          seedTrack.spotifyTrackId,
-          ...current.upcoming.map((track) => track.spotifyTrackId),
-          ...current.history.map((track) => track.spotifyTrackId),
-        ]);
-        let candidates = items.filter(
-          (track) => !excluded.has(track.spotifyTrackId),
-        );
-        if (current.preferences.shuffle) {
-          candidates = [...candidates];
-          for (let index = candidates.length - 1; index > 0; index -= 1) {
-            const swapIndex = Math.floor(Math.random() * (index + 1));
-            [candidates[index], candidates[swapIndex]] = [
-              candidates[swapIndex]!,
-              candidates[index]!,
-            ];
-          }
-        }
-
-        const [nextTrack, ...upcoming] = candidates;
-        if (!nextTrack) {
-          pushToast('No more tracks were found for this artist.');
-          return;
-        }
-
-        controllerRef.current?.loadEntity(createEmbedUrl(nextTrack));
-        controllerRef.current?.resume();
-        endHandledForTrackRef.current = null;
-        setIsPlaying(true);
-        updateState((previous) => ({
-          ...previous,
-          currentTrack: nextTrack,
-          upcoming,
-          history: previous.currentTrack
-            ? [...previous.history, previous.currentTrack].slice(-20)
-            : previous.history,
-        }));
-      } catch (error) {
-        console.error('Could not generate an artist-radio queue.', error);
-        pushToast(
-          error instanceof ApiClientError
-            ? error.message
-            : 'Could not generate an artist-radio queue. Try again later.',
-        );
-      } finally {
-        generationInFlightRef.current = false;
-        setIsGenerating(false);
-      }
+      const index = current.preferences.shuffle
+        ? Math.floor(Math.random() * available.length)
+        : 0;
+      const nextTrack = available[index];
+      if (!nextTrack) return;
+      controllerRef.current?.loadEntity(createEmbedUrl(nextTrack));
+      controllerRef.current?.resume();
+      endHandledForTrackRef.current = null;
+      setIsPlaying(true);
+      setPreviewOnly(false);
+      setPlaybackProgress({ position: 0, duration: 0 });
+      updateState((previous) => ({
+        ...previous,
+        currentTrack: nextTrack,
+        upcoming: previous.upcoming.filter(
+          (track) => track.spotifyTrackId !== nextTrack.spotifyTrackId,
+        ),
+        history: previous.currentTrack
+          ? [...previous.history, previous.currentTrack].slice(-20)
+          : previous.history,
+      }));
     },
-    [pushToast, spotifyConnected, updateState],
+    [prefillArtistRadio, pushToast, spotifyConnected, updateState],
   );
 
   const advance = useCallback(
@@ -565,9 +676,46 @@ export function MusicPlayerProvider({
           .catch((error: unknown) => {
             if (error instanceof ApiClientError && error.code === 'JAM_QUEUE_EMPTY') {
               if (fromPlaybackEnd) {
-                void updateJamPlayback(undefined, false).catch((updateError: unknown) => {
-                  console.error('Could not pause the empty group jam.', updateError);
-                });
+                const currentTrack = stateRef.current.currentTrack;
+                if (
+                  currentTrack &&
+                  stateRef.current.preferences.autoFillQueue &&
+                  spotifyConnected
+                ) {
+                  void prefillArtistRadio(currentTrack)
+                    .then(async () => {
+                      if (jamSessionRef.current?.upcoming.length) {
+                        const { jam } = await apiFetch<{
+                          jam: JamSessionDto | null;
+                        }>('/api/jam/next', { method: 'POST' });
+                        if (!jam)
+                          throw new Error('The group jam is no longer active.');
+                        applyJamSession(jam);
+                      } else {
+                        await updateJamPlayback(undefined, false);
+                      }
+                    })
+                    .catch((prefillError: unknown) => {
+                      console.error(
+                        'Could not continue the group-jam queue.',
+                        prefillError,
+                      );
+                      pushToast(
+                        prefillError instanceof ApiClientError
+                          ? prefillError.message
+                          : 'Could not find more tracks for the group jam.',
+                      );
+                    });
+                } else {
+                  void updateJamPlayback(undefined, false).catch(
+                    (updateError: unknown) => {
+                      console.error(
+                        'Could not pause the empty group jam.',
+                        updateError,
+                      );
+                    },
+                  );
+                }
               } else {
                 pushToast('The group queue is empty.');
               }
@@ -625,6 +773,8 @@ export function MusicPlayerProvider({
         controllerRef.current.resume();
       }
       endHandledForTrackRef.current = null;
+      setPreviewOnly(false);
+      setPlaybackProgress({ position: 0, duration: 0 });
       updateState((previous) => ({
         ...previous,
         currentTrack: nextTrack,
@@ -637,7 +787,9 @@ export function MusicPlayerProvider({
     [
       applyJamSession,
       generateArtistRadio,
+      prefillArtistRadio,
       pushToast,
+      spotifyConnected,
       updateJamPlayback,
       updateState,
       userId,
@@ -646,22 +798,24 @@ export function MusicPlayerProvider({
 
   useEffect(() => {
     const track = state.currentTrack;
-    const element = playerElementRef.current;
+    const container = playerContainerRef.current;
     if (!track && controllerRef.current) {
       controllerRef.current.destroy();
       controllerRef.current = null;
       setEmbedReady(false);
       return;
     }
-    if (!track || !element || controllerRef.current) return;
+    if (!track || !container || controllerRef.current) return;
 
     let active = true;
+    const target = document.createElement('div');
+    target.className = 'h-full w-full';
+    container.appendChild(target);
     void loadSpotifyIframeApi()
       .then((api) => {
-        if (!active || !playerElementRef.current || controllerRef.current)
-          return;
+        if (!active || controllerRef.current) return;
         api.createController(
-          playerElementRef.current,
+          target,
           { url: createEmbedUrl(track), width: '100%', height: '152' },
           (controller) => {
             if (!active) {
@@ -688,6 +842,17 @@ export function MusicPlayerProvider({
               if (!playback) return;
               setIsPlaying(!playback.isPaused);
               const current = stateRef.current;
+              setPlaybackProgress({
+                position: playback.position,
+                duration: playback.duration,
+              });
+              setPreviewOnly(
+                Boolean(
+                  current.currentTrack &&
+                  playback.duration > 0 &&
+                  playback.duration < current.currentTrack.durationMs - 5000,
+                ),
+              );
               if (
                 playback.isPaused !== true ||
                 playback.duration <= 0 ||
@@ -724,11 +889,13 @@ export function MusicPlayerProvider({
               ? error.message
               : 'Could not load the Spotify player.';
           setApiError(message);
+          container.replaceChildren();
         }
       });
 
     return () => {
       active = false;
+      if (target.parentNode === container) target.remove();
     };
   }, [advance, state.currentTrack, updateJamPlayback, userId]);
 
@@ -903,6 +1070,8 @@ export function MusicPlayerProvider({
     controllerRef.current?.resume();
     setIsPlaying(true);
     endHandledForTrackRef.current = null;
+    setPreviewOnly(false);
+    setPlaybackProgress({ position: 0, duration: 0 });
     updateState((previous) => ({
       ...previous,
       currentTrack: previousTrack,
@@ -961,6 +1130,13 @@ export function MusicPlayerProvider({
 
   const openQueue = useCallback(() => setQueueOpen(true), []);
   const isJamHost = jamMode && jamSession?.hostUserId === userId;
+  const progressPercent =
+    playbackProgress.duration > 0
+      ? Math.min(
+          100,
+          (playbackProgress.position / playbackProgress.duration) * 100,
+        )
+      : 0;
 
   const contextValue = useMemo<MusicPlayerContextValue>(
     () => ({
@@ -1005,7 +1181,7 @@ export function MusicPlayerProvider({
           className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 md:bottom-4 md:left-64 md:right-4"
           aria-label="Music player"
         >
-          <Card className="relative mx-auto max-w-3xl overflow-hidden border-violet-500/25 bg-[#11111B] p-2 shadow-2xl shadow-black/50 md:mx-0 md:ml-auto">
+          <Card className="relative mx-auto max-w-5xl overflow-hidden border-white/10 bg-[#181818] p-1.5 shadow-2xl shadow-black/50 md:mx-0 md:ml-auto">
             <div className="flex items-center gap-1.5 px-1">
               {state.currentTrack?.artworkUrl && (
                 <img
@@ -1034,6 +1210,19 @@ export function MusicPlayerProvider({
                       ? ' · Loading player…'
                       : ''}
                 </p>
+                {previewOnly && state.currentTrack && (
+                  <p className="truncate text-[10px] text-amber-300">
+                    Preview only ·{' '}
+                    <a
+                      href={state.currentTrack.spotifyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline"
+                    >
+                      Open in Spotify
+                    </a>
+                  </p>
+                )}
               </div>
               {state.currentTrack && (
                 <>
@@ -1125,6 +1314,21 @@ export function MusicPlayerProvider({
                 </Button>
               )}
             </div>
+            {state.currentTrack && playbackProgress.duration > 0 && (
+              <div
+                role="progressbar"
+                aria-label="Playback progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progressPercent)}
+                className="mx-1 mt-1 h-1 overflow-hidden rounded-full bg-white/10"
+              >
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-[width] duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            )}
             {state.currentTrack && apiError ? (
               <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                 <span role="alert">{apiError}</span>{' '}
@@ -1139,7 +1343,7 @@ export function MusicPlayerProvider({
               </div>
             ) : state.currentTrack ? (
               <div
-                ref={playerElementRef}
+                ref={playerContainerRef}
                 aria-hidden={!isExpanded}
                 className={
                   isExpanded
@@ -1228,13 +1432,15 @@ export function MusicPlayerProvider({
                 state.preferences.autoFillQueue ? 'default' : 'secondary'
               }
               size="sm"
-              disabled={!spotifyConnected || jamMode}
+              disabled={!spotifyConnected || (jamMode && !isJamHost)}
               title={
                 jamMode
-                  ? 'Auto-fill is unavailable during a group jam'
+                  ? isJamHost
+                    ? 'Automatically add tracks from the current artist to the shared queue'
+                    : 'Only the group-jam host can control automatic queue filling'
                   : spotifyConnected
-                  ? 'Generate more tracks from the current artist when the queue ends'
-                  : 'Connect Spotify to generate an artist-radio queue'
+                    ? 'Keep the queue stocked with tracks from the current artist'
+                    : 'Connect Spotify to generate an artist-radio queue'
               }
               onClick={() =>
                 setPreference('autoFillQueue', !state.preferences.autoFillQueue)
@@ -1263,8 +1469,8 @@ export function MusicPlayerProvider({
           </div>
           {!spotifyConnected && !jamMode && (
             <p className="mt-2 text-xs text-[#A1A1B5]">
-              Connect Spotify to automatically add tracks from the current
-              artist when your queue ends.
+              Connect Spotify to keep your queue stocked with tracks from the
+              current artist.
             </p>
           )}
 
