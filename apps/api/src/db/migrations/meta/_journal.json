@@ -8,6 +8,13 @@
       "when": 1797138911871,
       "tag": "0000_strong_star_brand",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797142847265,
+      "tag": "0001_vengeful_george_stacy",
+      "breakpoints": true
     }
   ]
 }

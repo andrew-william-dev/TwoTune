@@ -9,6 +9,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Textarea } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toast';
+import { CollectionBannerField } from '@/components/collections/CollectionBannerField';
 import { apiFetch, ApiClientError } from '@/lib/api';
 
 export function CollectionsPage() {
@@ -18,6 +19,8 @@ export function CollectionsPage() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [emoji, setEmoji] = useState('💿');
+  const [bannerImage, setBannerImage] = useState<string | null>(null);
+  const [bannerBusy, setBannerBusy] = useState(false);
 
   const query = useQuery({
     queryKey: ['collections'],
@@ -33,6 +36,7 @@ export function CollectionsPage() {
           title: title.trim(),
           description: description.trim() || undefined,
           emoji: emoji.trim() || undefined,
+          bannerImage: bannerImage ?? undefined,
         }),
       }),
     onSuccess: () => {
@@ -41,6 +45,7 @@ export function CollectionsPage() {
       pushToast('Collection created!');
       setTitle('');
       setDescription('');
+      setBannerImage(null);
       setCreateOpen(false);
     },
     onError: (err) => {
@@ -113,7 +118,13 @@ export function CollectionsPage() {
             <Card className="h-full overflow-hidden p-4 transition-all group-hover:border-violet-500/40 group-hover:bg-[#171724]">
               {/* 2x2 Cover Collage */}
               <div className="aspect-[16/10] w-full overflow-hidden rounded-xl border border-white/8 bg-[#0F0F17]">
-                {col.previewArtworks.length >= 4 ? (
+                {col.bannerImageUrl ? (
+                  <img
+                    src={col.bannerImageUrl}
+                    alt={`${col.title} banner`}
+                    className="h-full w-full object-cover"
+                  />
+                ) : col.previewArtworks.length >= 4 ? (
                   <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-0.5">
                     {col.previewArtworks.slice(0, 4).map((art, i) => (
                       <img
@@ -167,6 +178,7 @@ export function CollectionsPage() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!title.trim()) return;
+              if (bannerBusy) return;
               createMutation.mutate();
             }}
             className="space-y-4"
@@ -212,6 +224,13 @@ export function CollectionsPage() {
               />
             </div>
 
+            <CollectionBannerField
+              id="colBanner"
+              value={bannerImage}
+              onChange={setBannerImage}
+              onBusyChange={setBannerBusy}
+            />
+
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -220,8 +239,15 @@ export function CollectionsPage() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!title.trim() || createMutation.isPending}>
-                {createMutation.isPending ? 'Creating...' : 'Create Collection'}
+              <Button
+                type="submit"
+                disabled={!title.trim() || createMutation.isPending || bannerBusy}
+              >
+                {bannerBusy
+                  ? 'Reading image...'
+                  : createMutation.isPending
+                    ? 'Creating...'
+                    : 'Create Collection'}
               </Button>
             </div>
           </form>

@@ -7,7 +7,24 @@ export function useSpaceEvents(enabled: boolean): void {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!enabled || typeof EventSource === 'undefined') return;
+    if (!enabled) return;
+
+    const refreshSpaceQueries = () => {
+      void queryClient.invalidateQueries({ queryKey: ['feed'] });
+      void queryClient.invalidateQueries({ queryKey: ['share'] });
+      void queryClient.invalidateQueries({ queryKey: ['collections'] });
+      void queryClient.invalidateQueries({ queryKey: ['collection'] });
+      void queryClient.invalidateQueries({ queryKey: ['stats'] });
+      void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
+    };
+
+    const refreshInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshSpaceQueries();
+    }, 15_000);
+
+    if (__VERCEL_DEPLOYMENT__ || typeof EventSource === 'undefined') {
+      return () => window.clearInterval(refreshInterval);
+    }
 
     const es = new EventSource('/api/feed/stream', { withCredentials: true });
 
@@ -58,6 +75,7 @@ export function useSpaceEvents(enabled: boolean): void {
     }
 
     return () => {
+      window.clearInterval(refreshInterval);
       for (const type of eventTypes) {
         es.removeEventListener(type, handleEvent as EventListener);
       }

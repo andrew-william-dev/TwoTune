@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { CollectionItemDto, CollectionSummaryDto } from '@twotune/shared';
 import { Button } from '@/components/ui/button';
+import { CollectionBannerField } from '@/components/collections/CollectionBannerField';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Textarea } from '@/components/ui/input';
@@ -29,6 +30,9 @@ export function CollectionDetailPage() {
   const [editTitle, setEditTitle] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [editEmoji, setEditEmoji] = useState('');
+  const [editBannerImage, setEditBannerImage] = useState<string | null>(null);
+  const [editBannerChanged, setEditBannerChanged] = useState(false);
+  const [bannerBusy, setBannerBusy] = useState(false);
 
   const query = useQuery({
     queryKey: ['collection', collectionId],
@@ -47,11 +51,13 @@ export function CollectionDetailPage() {
           title: editTitle.trim(),
           description: editDesc.trim() || null,
           emoji: editEmoji.trim() || null,
+          bannerImage: editBannerChanged ? editBannerImage : undefined,
         }),
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['collection', collectionId] });
       void queryClient.invalidateQueries({ queryKey: ['collections'] });
+      setEditBannerChanged(false);
       setEditOpen(false);
       pushToast('Collection updated');
     },
@@ -118,6 +124,8 @@ export function CollectionDetailPage() {
     setEditTitle(collection.title);
     setEditDesc(collection.description ?? '');
     setEditEmoji(collection.emoji ?? '');
+    setEditBannerImage(collection.bannerImageUrl);
+    setEditBannerChanged(false);
     setEditOpen(true);
   };
 
@@ -148,23 +156,50 @@ export function CollectionDetailPage() {
         </div>
       </div>
 
-      <Card className="p-5 sm:p-6">
-        <div className="flex items-center gap-3">
-          <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-500/15 text-3xl">
-            {collection.emoji ?? '💿'}
-          </span>
-          <div>
-            <h1 className="font-display text-2xl font-bold sm:text-3xl">
-              {collection.title}
-            </h1>
-            <p className="mt-0.5 text-sm text-[#A1A1B5]">
-              {items.length} {items.length === 1 ? 'track' : 'tracks'} · Created by{' '}
-              {collection.createdBy.displayName}
-            </p>
+      <Card className={collection.bannerImageUrl ? 'overflow-hidden p-0' : 'p-5 sm:p-6'}>
+        {collection.bannerImageUrl ? (
+          <div className="relative h-52 sm:h-64">
+            <img
+              src={collection.bannerImageUrl}
+              alt={`${collection.title} banner`}
+              className="h-full w-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B10] via-black/25 to-transparent" />
+            <div className="absolute inset-x-5 bottom-4 flex items-end gap-3 sm:inset-x-6">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-black/35 text-2xl backdrop-blur-sm">
+                {collection.emoji ?? '💿'}
+              </span>
+              <div className="min-w-0">
+                <h1 className="truncate font-display text-2xl font-bold text-white sm:text-3xl">
+                  {collection.title}
+                </h1>
+                <p className="mt-0.5 text-sm text-white/75">
+                  {items.length} {items.length === 1 ? 'track' : 'tracks'} · Created by{' '}
+                  {collection.createdBy.displayName}
+                </p>
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-500/15 text-3xl">
+              {collection.emoji ?? '💿'}
+            </span>
+            <div>
+              <h1 className="font-display text-2xl font-bold sm:text-3xl">
+                {collection.title}
+              </h1>
+              <p className="mt-0.5 text-sm text-[#A1A1B5]">
+                {items.length} {items.length === 1 ? 'track' : 'tracks'} · Created by{' '}
+                {collection.createdBy.displayName}
+              </p>
+            </div>
+          </div>
+        )}
         {collection.description && (
-          <p className="mt-3 text-sm text-[#D7D7E5]">{collection.description}</p>
+          <p className={`text-sm text-[#D7D7E5] ${collection.bannerImageUrl ? 'p-5 pt-4 sm:px-6' : 'mt-3'}`}>
+            {collection.description}
+          </p>
         )}
       </Card>
 
@@ -247,6 +282,7 @@ export function CollectionDetailPage() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!editTitle.trim()) return;
+              if (bannerBusy) return;
               updateMutation.mutate();
             }}
             className="space-y-4"
@@ -271,12 +307,21 @@ export function CollectionDetailPage() {
               placeholder="Optional description"
               maxLength={300}
             />
+            <CollectionBannerField
+              id="editColBanner"
+              value={editBannerImage}
+              onChange={(value) => {
+                setEditBannerImage(value);
+                setEditBannerChanged(true);
+              }}
+              onBusyChange={setBannerBusy}
+            />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={() => setEditOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={updateMutation.isPending}>
-                Save
+              <Button type="submit" disabled={updateMutation.isPending || bannerBusy}>
+                {bannerBusy ? 'Reading image...' : 'Save'}
               </Button>
             </div>
           </form>

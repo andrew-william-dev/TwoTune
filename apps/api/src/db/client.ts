@@ -26,12 +26,13 @@ export async function createDatabase(options: {
   databaseUrl?: string;
   pgliteDir?: string;
   migrationsFolder?: string;
+  poolMax?: number;
 }): Promise<DatabaseHandle> {
   const migrationsFolder = options.migrationsFolder ?? defaultMigrationsFolder;
   const url = options.databaseUrl?.trim() ?? '';
 
   if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
-    const pool = new pg.Pool({ connectionString: url });
+    const pool = new pg.Pool({ connectionString: url, max: options.poolMax });
     const db = drizzlePg(pool, { schema });
     return {
       db,

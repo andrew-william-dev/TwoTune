@@ -275,6 +275,132 @@ describe('TwoTune API integration', () => {
     ).toBe(true);
   });
 
+  it('stores, serves, updates, clears, and isolates collection banners', async () => {
+    const userA = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'banner-a@test.com', password: 'password123', displayName: 'Banner A' },
+    });
+    const cookieA = cookieHeader(userA);
+    await app.inject({
+      method: 'POST',
+      url: '/api/spaces',
+      headers: { cookie: cookieA },
+      payload: { name: 'Banner Space' },
+    });
+
+    const pngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j/qsAAAAASUVORK5CYII=';
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/collections',
+      headers: { cookie: cookieA },
+      payload: { title: 'Banner Collection', bannerImage: pngDataUrl },
+    });
+    expect(created.statusCode).toBe(201);
+    const collectionId = created.json().collection.id;
+    const imageUrl = created.json().collection.bannerImageUrl as string;
+    expect(imageUrl).toMatch(new RegExp(`/api/collections/${collectionId}/banner\\?v=`));
+    expect(JSON.stringify(created.json())).not.toContain('base64');
+
+    const image = await app.inject({
+      method: 'GET',
+      url: imageUrl,
+      headers: { cookie: cookieA },
+    });
+    expect(image.statusCode).toBe(200);
+    expect(image.headers['content-type']).toContain('image/png');
+    expect(image.rawPayload).toEqual(
+      Buffer.from(pngDataUrl.slice(pngDataUrl.indexOf(',') + 1), 'base64'),
+    );
+
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/collections',
+      headers: { cookie: cookieA },
+    });
+    expect(list.json().collections[0].bannerImageUrl).toBe(imageUrl);
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/api/collections/${collectionId}`,
+      headers: { cookie: cookieA },
+    });
+    expect(detail.json().collection.bannerImageUrl).toBe(imageUrl);
+
+    const userB = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'banner-b@test.com', password: 'password123', displayName: 'Banner B' },
+    });
+    const cookieB = cookieHeader(userB);
+    await app.inject({
+      method: 'POST',
+      url: '/api/spaces',
+      headers: { cookie: cookieB },
+      payload: { name: 'Other Banner Space' },
+    });
+    const crossSpaceImage = await app.inject({
+      method: 'GET',
+      url: imageUrl,
+      headers: { cookie: cookieB },
+    });
+    expect(crossSpaceImage.statusCode).toBe(404);
+
+    const setExternalUrl = await app.inject({
+      method: 'PATCH',
+      url: `/api/collections/${collectionId}`,
+      headers: { cookie: cookieA },
+      payload: { bannerImage: 'https://example.com/banner.jpg' },
+    });
+    expect(setExternalUrl.statusCode).toBe(200);
+    expect(setExternalUrl.json().collection.bannerImageUrl).toBe(
+      'https://example.com/banner.jpg',
+    );
+
+    const clearBanner = await app.inject({
+      method: 'PATCH',
+      url: `/api/collections/${collectionId}`,
+      headers: { cookie: cookieA },
+      payload: { bannerImage: null },
+    });
+    expect(clearBanner.statusCode).toBe(200);
+    expect(clearBanner.json().collection.bannerImageUrl).toBeNull();
+
+    const clearedImage = await app.inject({
+      method: 'GET',
+      url: `/api/collections/${collectionId}/banner`,
+      headers: { cookie: cookieA },
+    });
+    expect(clearedImage.statusCode).toBe(404);
+
+    const oversizedBanner = `data:image/png;base64,${Buffer.alloc(
+      1024 * 1024 + 1,
+    ).toString('base64')}`;
+    const oversized = await app.inject({
+      method: 'PATCH',
+      url: `/api/collections/${collectionId}`,
+      headers: { cookie: cookieA },
+      payload: { bannerImage: oversizedBanner },
+    });
+    expect(oversized.statusCode).toBe(400);
+
+    const unsupportedImage = await app.inject({
+      method: 'PATCH',
+      url: `/api/collections/${collectionId}`,
+      headers: { cookie: cookieA },
+      payload: { bannerImage: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
+    });
+    expect(unsupportedImage.statusCode).toBe(400);
+
+    const invalidImage = await app.inject({
+      method: 'PATCH',
+      url: `/api/collections/${collectionId}`,
+      headers: { cookie: cookieA },
+      payload: { bannerImage: 'data:image/png;base64,SGVsbG8=' },
+    });
+    expect(invalidImage.statusCode).toBe(400);
+  });
+
   it('enforces SPACE_CREATION_SECRET and MAX_SPACES guardrails and serializes concurrent joins', async () => {
     const guardedDb = await createDatabase({ pgliteDir: 'memory://' });
     await guardedDb.migrate();

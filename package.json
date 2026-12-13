@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev --workspace=@twotune/api\" \"npm run dev --workspace=@twotune/web\"",
     "build": "npm run build --workspace=@twotune/shared && npm run build --workspace=@twotune/api && npm run build --workspace=@twotune/web",
+    "vercel:build": "node scripts/vercel-build.mjs",
     "typecheck": "npm run typecheck --workspace=@twotune/shared && npm run typecheck --workspace=@twotune/api && npm run typecheck --workspace=@twotune/web",
     "lint": "eslint packages apps",
     "test": "npm run test --workspace=@twotune/shared && npm run test --workspace=@twotune/api && npm run test --workspace=@twotune/web"

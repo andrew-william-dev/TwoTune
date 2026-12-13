@@ -43,10 +43,24 @@ const envSchema = z.object({
   VAPID_SUBJECT: z.string().optional().default('mailto:admin@twotune.local'),
   VAPID_PUBLIC_KEY: z.string().optional().default(''),
   VAPID_PRIVATE_KEY: z.string().optional().default(''),
+  VERCEL_URL: z.string().optional(),
+  VERCEL_PROJECT_PRODUCTION_URL: z.string().optional(),
+  VERCEL_ENV: z.enum(['production', 'preview', 'development']).optional(),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
 
 export function parseEnv(raw: NodeJS.ProcessEnv = process.env): AppEnv {
-  return envSchema.parse(raw);
+  const vercelHost =
+    raw.VERCEL_ENV === 'production'
+      ? raw.VERCEL_PROJECT_PRODUCTION_URL ?? raw.VERCEL_URL
+      : raw.VERCEL_URL ?? raw.VERCEL_PROJECT_PRODUCTION_URL;
+  const vercelOrigin = vercelHost ? `https://${vercelHost}` : undefined;
+  const appUrl = raw.APP_URL || vercelOrigin;
+
+  return envSchema.parse({
+    ...raw,
+    APP_URL: appUrl,
+    API_URL: raw.API_URL || (vercelOrigin ? appUrl : undefined),
+  });
 }

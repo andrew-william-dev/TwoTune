@@ -61,6 +61,32 @@ export const createCommentSchema = z.object({
   body: z.string().trim().min(1, 'Comment cannot be empty').max(1000),
 });
 
+export const MAX_COLLECTION_BANNER_BYTES = 1024 * 1024;
+const MAX_COLLECTION_BANNER_DATA_URL_LENGTH = Math.ceil(
+  (MAX_COLLECTION_BANNER_BYTES * 4) / 3,
+) + 40;
+const collectionBannerUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .url()
+  .refine((value) => {
+    try {
+      return ['http:', 'https:'].includes(new URL(value).protocol);
+    } catch {
+      return false;
+    }
+  });
+const collectionBannerDataSchema = z
+  .string()
+  .max(MAX_COLLECTION_BANNER_DATA_URL_LENGTH)
+  .regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/i);
+const collectionBannerSchema = z.union([
+  collectionBannerUrlSchema,
+  collectionBannerDataSchema,
+]);
+
 export const createCollectionSchema = z.object({
   title: z.string().trim().min(1, 'Collection title is required').max(80),
   description: z
@@ -75,6 +101,7 @@ export const createCollectionSchema = z.object({
     .max(16)
     .optional()
     .transform((v) => (v && v.length > 0 ? v : undefined)),
+  bannerImage: collectionBannerSchema.optional(),
 });
 
 export const updateCollectionSchema = z.object({
@@ -86,6 +113,7 @@ export const updateCollectionSchema = z.object({
     .nullable()
     .optional(),
   emoji: z.string().trim().max(16).nullable().optional(),
+  bannerImage: collectionBannerSchema.nullable().optional(),
 });
 
 export const addCollectionItemSchema = z.object({

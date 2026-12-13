@@ -9,3 +9,7 @@ playwright-report
 test-results
 coverage
 apps/web/dev-dist
+.vercel
+
+.vercel
+.env*

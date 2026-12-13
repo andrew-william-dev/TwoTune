@@ -132,6 +132,7 @@ export interface CollectionSummaryDto {
   title: string;
   description: string | null;
   emoji: string | null;
+  bannerImageUrl: string | null;
   itemCount: number;
   previewArtworks: string[];
   updatedAt: string;

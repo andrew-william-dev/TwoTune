@@ -69,6 +69,10 @@ export function verifyCsrfOrigin(request: FastifyRequest, env: AppEnv): void {
   const allowedOrigins = new Set<string>([
     new URL(env.APP_URL).origin,
     new URL(env.API_URL).origin,
+    ...(env.VERCEL_URL ? [`https://${env.VERCEL_URL}`] : []),
+    ...(env.VERCEL_PROJECT_PRODUCTION_URL
+      ? [`https://${env.VERCEL_PROJECT_PRODUCTION_URL}`]
+      : []),
     'http://localhost:5173',
     'http://127.0.0.1:5173',
   ]);

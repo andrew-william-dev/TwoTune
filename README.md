@@ -1,6 +1,6 @@
 # TwoTune
 
-A private two-person music sharing clubhouse, shared collection vault, and playful taste dashboard built as a responsive web app + PWA.
+A private two-person music sharing clubhouse, shared collection vault with uploaded or linked banner images, and playful taste dashboard built as a responsive web app + PWA.
 
 ## Quick Local Run (No Docker Needed)
 
@@ -37,3 +37,29 @@ Put the `web` service behind an HTTPS reverse proxy (Caddy/Traefik/Cloudflare Tu
 ```bash
 docker compose up -d --build
 ```
+
+## Deploying to Vercel
+
+The Vercel configuration deploys the Vite frontend and Fastify API together. The API runs as a Vercel Function and requires a persistent PostgreSQL database; do not use the local PGlite database in production because Vercel function filesystems are temporary and isolated per instance. The existing PostgreSQL schema works with a Neon database provisioned through the Vercel Marketplace. Production builds run database migrations before publishing the new deployment; preview builds do not change the production schema.
+
+One-time setup from the repository root:
+
+```bash
+npx vercel@latest link
+npx vercel@latest install neon
+```
+
+Configure these production environment variables in the linked Vercel project:
+
+- `DATABASE_URL` — the Neon PostgreSQL connection string.
+- `SESSION_SECRET` — a unique production secret.
+- `SPOTIFY_TOKEN_ENCRYPTION_KEY` — a unique 64-character hexadecimal key.
+- Enable Vercel system environment variables so the API can derive the preview and production origins. Set `APP_URL` and `API_URL` manually only when using custom domains or a separately hosted API.
+
+Then deploy with:
+
+```bash
+npx vercel@latest --prod
+```
+
+The Vercel system URL is used as the app origin when `APP_URL` is omitted. After the first deployment, set `SPOTIFY_REDIRECT_URI` to `https://<production-domain>/api/integrations/spotify/callback` in both the Vercel project and Spotify Developer Dashboard. Keep Spotify credentials in the Vercel server environment, never in `VITE_` variables. Vercel builds use 15-second visible-page polling instead of SSE to avoid keeping serverless functions open; self-hosted builds retain SSE.

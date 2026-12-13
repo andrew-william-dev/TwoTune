@@ -30,6 +30,7 @@ export interface BuildAppOptions {
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const { dbHandle, env } = options;
   const app = Fastify({
+    bodyLimit: 2_000_000,
     logger:
       env.NODE_ENV === 'test'
         ? false
@@ -43,7 +44,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(cors, {
-    origin: [env.APP_URL, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+    origin: [
+      env.APP_URL,
+      ...(env.VERCEL_URL ? [`https://${env.VERCEL_URL}`] : []),
+      ...(env.VERCEL_PROJECT_PRODUCTION_URL
+        ? [`https://${env.VERCEL_PROJECT_PRODUCTION_URL}`]
+        : []),
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+    ],
     credentials: true,
   });
 

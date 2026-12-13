@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import {
   addCollectionItemSchema,
   createCollectionSchema,
@@ -18,6 +18,7 @@ import {
 } from '../../db/schema.js';
 import { createAuthGuards } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
+import { getCollectionBannerColumns, getCollectionBannerUrl } from './banner.js';
 import type { SpaceEventHub } from '../spaces/spaceEvents.js';
 
 export function registerCollectionRoutes(
@@ -36,6 +37,8 @@ export function registerCollectionRoutes(
         title: collections.title,
         description: collections.description,
         emoji: collections.emoji,
+        bannerImageUrl: collections.bannerImageUrl,
+        hasBannerImage: isNotNull(collections.bannerImageContentType),
         updatedAt: collections.updatedAt,
         creatorId: users.id,
         creatorName: users.displayName,
@@ -73,6 +76,12 @@ export function registerCollectionRoutes(
         title: c.title,
         description: c.description,
         emoji: c.emoji,
+        bannerImageUrl: getCollectionBannerUrl(
+          c.id,
+          c.bannerImageUrl,
+          c.hasBannerImage ? 'image' : null,
+          c.updatedAt,
+        ),
         itemCount: stat?.count ?? 0,
         previewArtworks: stat?.artworks ?? [],
         updatedAt: c.updatedAt.toISOString(),
@@ -106,6 +115,7 @@ export function registerCollectionRoutes(
         title: parsed.data.title,
         description: parsed.data.description ?? null,
         emoji: parsed.data.emoji ?? null,
+        ...getCollectionBannerColumns(parsed.data.bannerImage),
       })
       .returning();
 
@@ -121,6 +131,12 @@ export function registerCollectionRoutes(
         title: created.title,
         description: created.description,
         emoji: created.emoji,
+        bannerImageUrl: getCollectionBannerUrl(
+          created.id,
+          created.bannerImageUrl,
+          created.bannerImageContentType,
+          created.updatedAt,
+        ),
         itemCount: 0,
         previewArtworks: [],
         updatedAt: created.updatedAt.toISOString(),
@@ -133,6 +149,33 @@ export function registerCollectionRoutes(
     });
   });
 
+  app.get(
+    '/api/collections/:collectionId/banner',
+    { preHandler: [requireSpace] },
+    async (request, reply) => {
+      const { collectionId } = request.params as { collectionId: string };
+      const { spaceId } = request.spaceContext!;
+      const [banner] = await db
+        .select({
+          imageData: collections.bannerImageData,
+          contentType: collections.bannerImageContentType,
+        })
+        .from(collections)
+        .where(and(eq(collections.id, collectionId), eq(collections.spaceId, spaceId)))
+        .limit(1);
+
+      if (!banner?.imageData || !banner.contentType) {
+        throw new AppError(404, 'COLLECTION_BANNER_NOT_FOUND', 'Collection banner not found.');
+      }
+
+      return reply
+        .type(banner.contentType)
+        .header('cache-control', 'private, max-age=3600')
+        .header('x-content-type-options', 'nosniff')
+        .send(banner.imageData);
+    },
+  );
+
   app.get('/api/collections/:collectionId', { preHandler: [requireSpace] }, async (request) => {
     const { collectionId } = request.params as { collectionId: string };
     const { spaceId } = request.spaceContext!;
@@ -143,6 +186,8 @@ export function registerCollectionRoutes(
         title: collections.title,
         description: collections.description,
         emoji: collections.emoji,
+        bannerImageUrl: collections.bannerImageUrl,
+        bannerImageContentType: collections.bannerImageContentType,
         updatedAt: collections.updatedAt,
         creatorId: users.id,
         creatorName: users.displayName,
@@ -247,6 +292,12 @@ export function registerCollectionRoutes(
         title: col.title,
         description: col.description,
         emoji: col.emoji,
+        bannerImageUrl: getCollectionBannerUrl(
+          col.id,
+          col.bannerImageUrl,
+          col.bannerImageContentType,
+          col.updatedAt,
+        ),
         itemCount: items.length,
         previewArtworks,
         updatedAt: col.updatedAt.toISOString(),
@@ -277,19 +328,40 @@ export function registerCollectionRoutes(
       if (parsed.data.title !== undefined) updates.title = parsed.data.title;
       if (parsed.data.description !== undefined) updates.description = parsed.data.description;
       if (parsed.data.emoji !== undefined) updates.emoji = parsed.data.emoji;
+      if (parsed.data.bannerImage !== undefined) {
+        Object.assign(updates, getCollectionBannerColumns(parsed.data.bannerImage));
+      }
 
       const [updated] = await db
         .update(collections)
         .set(updates)
         .where(and(eq(collections.id, collectionId), eq(collections.spaceId, spaceId)))
-        .returning();
+        .returning({
+          id: collections.id,
+          title: collections.title,
+          description: collections.description,
+          emoji: collections.emoji,
+          bannerImageUrl: collections.bannerImageUrl,
+          bannerImageContentType: collections.bannerImageContentType,
+          updatedAt: collections.updatedAt,
+        });
 
       if (!updated) {
         throw new AppError(404, 'COLLECTION_NOT_FOUND', 'Collection not found.');
       }
 
       spaceEvents.emit(spaceId, { type: 'collection:updated', collectionId });
-      return { collection: updated };
+      return {
+        collection: {
+          ...updated,
+          bannerImageUrl: getCollectionBannerUrl(
+            updated.id,
+            updated.bannerImageUrl,
+            updated.bannerImageContentType,
+            updated.updatedAt,
+          ),
+        },
+      };
     },
   );
 

@@ -1,5 +1,6 @@
 import {
   boolean,
+  customType,
   index,
   integer,
   jsonb,
@@ -10,6 +11,10 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { TrackArtist } from '@twotune/shared';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => 'bytea',
+});
 
 export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -231,6 +236,9 @@ export const collections = pgTable(
     title: text('title').notNull(),
     description: text('description'),
     emoji: text('emoji'),
+    bannerImageUrl: text('banner_image_url'),
+    bannerImageData: bytea('banner_image_data'),
+    bannerImageContentType: text('banner_image_content_type'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
