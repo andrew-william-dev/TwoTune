@@ -1,0 +1,27 @@
+{
+  "name": "twotune",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev --workspace=@twotune/api\" \"npm run dev --workspace=@twotune/web\"",
+    "build": "npm run build --workspace=@twotune/shared && npm run build --workspace=@twotune/api && npm run build --workspace=@twotune/web",
+    "typecheck": "npm run typecheck --workspace=@twotune/shared && npm run typecheck --workspace=@twotune/api && npm run typecheck --workspace=@twotune/web",
+    "lint": "eslint packages apps",
+    "test": "npm run test --workspace=@twotune/shared && npm run test --workspace=@twotune/api && npm run test --workspace=@twotune/web"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.16.0",
+    "concurrently": "^9.1.0",
+    "eslint": "^9.16.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "globals": "^15.14.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1",
+    "vitest": "^2.1.8"
+  }
+}
