@@ -10,11 +10,8 @@ import {
 } from 'react';
 import {
   ListMusic,
-  Maximize2,
-  Minimize2,
   MoveDown,
   MoveUp,
-  Pause,
   Play,
   Radio,
   Repeat,
@@ -84,7 +81,6 @@ interface MusicPlayerContextValue {
   currentTrack: TrackDto | null;
   upcoming: TrackDto[];
   preferences: MusicPlayerPreferences;
-  isExpanded: boolean;
   isJamMode: boolean;
   isJamHost: boolean;
   jamSession: JamSessionDto | null;
@@ -237,12 +233,6 @@ export function MusicPlayerProvider({
   const [apiError, setApiError] = useState<string | null>(null);
   const [embedReady, setEmbedReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [previewOnly, setPreviewOnly] = useState(false);
-  const [playbackProgress, setPlaybackProgress] = useState({
-    position: 0,
-    duration: 0,
-  });
-  const [isExpanded, setIsExpanded] = useState(() => Boolean(state.currentTrack));
   const [isGenerating, setIsGenerating] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [jamMode, setJamModeState] = useState(false);
@@ -274,7 +264,6 @@ export function MusicPlayerProvider({
   const selectTrack = useCallback(
     (track: TrackDto, resume: boolean) => {
       const controller = controllerRef.current;
-      setIsExpanded(true);
       if (controller) {
         controller.loadEntity(createEmbedUrl(track));
         if (resume) controller.resume();
@@ -284,8 +273,6 @@ export function MusicPlayerProvider({
       lastPlaybackUpdateRef.current = null;
       setEmbedReady(false);
       setIsPlaying(resume);
-      setPreviewOnly(false);
-      setPlaybackProgress({ position: 0, duration: 0 });
       updateState((previous) => ({
         ...previous,
         currentTrack: track,
@@ -314,11 +301,8 @@ export function MusicPlayerProvider({
         lastPlaybackUpdateRef.current = null;
         jamPlaybackSyncRef.current = null;
         setEmbedReady(false);
-        setPreviewOnly(false);
-        setPlaybackProgress({ position: 0, duration: 0 });
         setApiError(null);
         if (session.currentTrack) {
-          setIsExpanded(true);
           controllerRef.current?.loadEntity(createEmbedUrl(session.currentTrack));
           if (session.isPlaying) controllerRef.current?.resume();
           else controllerRef.current?.pause();
@@ -355,7 +339,6 @@ export function MusicPlayerProvider({
     personalStateRef.current = null;
     const track = previous?.currentTrack ?? null;
     if (track) {
-      setIsExpanded(true);
       controllerRef.current?.loadEntity(createEmbedUrl(track));
       if (personalWasPlayingRef.current) controllerRef.current?.resume();
       else controllerRef.current?.pause();
@@ -366,8 +349,6 @@ export function MusicPlayerProvider({
     endHandledForTrackRef.current = null;
     lastPlaybackUpdateRef.current = null;
     setEmbedReady(false);
-    setPreviewOnly(false);
-    setPlaybackProgress({ position: 0, duration: 0 });
     setApiError(null);
     if (previous) updateState(() => previous);
     personalWasPlayingRef.current = false;
@@ -636,15 +617,12 @@ export function MusicPlayerProvider({
       const index = current.preferences.shuffle ? Math.floor(Math.random() * available.length) : 0;
       const nextTrack = available[index];
       if (!nextTrack) return;
-      setIsExpanded(true);
       controllerRef.current?.loadEntity(createEmbedUrl(nextTrack));
       controllerRef.current?.resume();
       endHandledForTrackRef.current = null;
       lastPlaybackUpdateRef.current = null;
       setEmbedReady(false);
       setIsPlaying(true);
-      setPreviewOnly(false);
-      setPlaybackProgress({ position: 0, duration: 0 });
       setApiError(null);
       updateState((previous) => ({
         ...previous,
@@ -757,7 +735,6 @@ export function MusicPlayerProvider({
           ? [...remaining, current.currentTrack]
           : remaining;
 
-      setIsExpanded(true);
       if (controllerRef.current) {
         controllerRef.current.loadEntity(createEmbedUrl(nextTrack));
         controllerRef.current.resume();
@@ -765,8 +742,6 @@ export function MusicPlayerProvider({
       endHandledForTrackRef.current = null;
       lastPlaybackUpdateRef.current = null;
       setEmbedReady(false);
-      setPreviewOnly(false);
-      setPlaybackProgress({ position: 0, duration: 0 });
       setApiError(null);
       updateState((previous) => ({
         ...previous,
@@ -880,17 +855,6 @@ export function MusicPlayerProvider({
                     );
                   });
               }
-              setPlaybackProgress({
-                position: playback.position,
-                duration: playback.duration,
-              });
-              setPreviewOnly(
-                Boolean(
-                  current.currentTrack &&
-                  playback.duration > 0 &&
-                  playback.duration < current.currentTrack.durationMs - 5000,
-                ),
-              );
               const trackId = current.currentTrack?.spotifyTrackId;
               const previousPlayback = lastPlaybackUpdateRef.current;
               const resetAtEnd =
@@ -1107,8 +1071,6 @@ export function MusicPlayerProvider({
     endHandledForTrackRef.current = null;
     lastPlaybackUpdateRef.current = null;
     setEmbedReady(false);
-    setPreviewOnly(false);
-    setPlaybackProgress({ position: 0, duration: 0 });
     setApiError(null);
     updateState((previous) => ({
       ...previous,
@@ -1138,37 +1100,8 @@ export function MusicPlayerProvider({
     }));
   };
 
-  const togglePlayback = () => {
-    if (jamModeRef.current) {
-      if (jamSessionRef.current?.hostUserId !== userId) {
-        pushToast('Only the group-jam host can change playback.');
-        return;
-      }
-      const playing = !isPlaying;
-      void updateJamPlayback(undefined, playing).catch((error: unknown) => {
-        console.error('Could not update group-jam playback.', error);
-        pushToast(
-          error instanceof ApiClientError ? error.message : 'Could not update group playback.',
-        );
-      });
-      return;
-    }
-
-    if (isPlaying) {
-      controllerRef.current?.pause();
-      setIsPlaying(false);
-    } else {
-      controllerRef.current?.resume();
-      setIsPlaying(true);
-    }
-  };
-
   const openQueue = useCallback(() => setQueueOpen(true), []);
   const isJamHost = jamMode && jamSession?.hostUserId === userId;
-  const progressPercent =
-    playbackProgress.duration > 0
-      ? Math.min(100, (playbackProgress.position / playbackProgress.duration) * 100)
-      : 0;
   const queueButtonLabel = jamMode
     ? `Open group jam queue with ${state.upcoming.length} upcoming songs`
     : `Open queue with ${state.upcoming.length} upcoming songs`;
@@ -1178,7 +1111,6 @@ export function MusicPlayerProvider({
       currentTrack: state.currentTrack,
       upcoming: state.upcoming,
       preferences: state.preferences,
-      isExpanded,
       isJamMode: jamMode,
       isJamHost,
       jamSession,
@@ -1191,7 +1123,6 @@ export function MusicPlayerProvider({
     }),
     [
       addToQueue,
-      isExpanded,
       isJamHost,
       jamMode,
       jamSession,
@@ -1216,191 +1147,113 @@ export function MusicPlayerProvider({
           className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 md:bottom-0 md:left-64 md:right-0"
           aria-label="Music player"
         >
-          <Card className="relative w-full overflow-hidden rounded-none border-x-0 border-b-0 border-t-white/10 bg-[#181818] px-3 py-2 shadow-2xl shadow-black/50 md:px-4 md:py-3">
-            <div className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <Card className="relative w-full overflow-hidden rounded-t-2xl border-x-0 border-b-0 border-t-white/10 bg-[#111118] px-3 py-2 shadow-2xl shadow-black/50 md:px-4 md:py-3">
+            <div className="mb-2 flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
-                {state.currentTrack?.artworkUrl && (
-                  <img
-                    src={state.currentTrack.artworkUrl}
-                    alt=""
-                    className="h-10 w-10 shrink-0 rounded-md object-cover"
-                  />
-                )}
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-300">
+                  <Radio className="h-4 w-4" />
+                </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold">
-                    {state.currentTrack?.title ?? 'Group jam is ready'}
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">
+                    {jamMode ? 'Group jam' : 'Spotify player'}
                   </p>
-                  <p className="truncate text-[11px] text-[#A1A1B5]">
-                    {jamMode
-                      ? isJamHost
-                        ? 'Group jam · You’re hosting'
-                        : jamSession?.currentTrack
-                          ? `Group jam · ${jamSession.hostDisplayName} is playing`
-                          : `Group jam · ${jamSession?.hostDisplayName ?? 'Host'} is hosting`
-                      : (state.currentTrack?.artists.map((artist) => artist.name).join(', ') ?? '')}
-                    {state.currentTrack && isGenerating
-                      ? ' · Finding more tracks…'
-                      : state.currentTrack && !embedReady && !apiError
-                        ? ' · Loading player…'
-                        : ''}
+                  <p className="truncate text-xs text-[#A1A1B5]">
+                    {apiError
+                      ? 'Spotify player unavailable'
+                      : isGenerating
+                        ? 'Finding more tracks…'
+                        : state.currentTrack && !embedReady
+                          ? 'Connecting to Spotify…'
+                          : jamMode
+                            ? isJamHost
+                              ? 'You’re hosting playback'
+                              : `${jamSession?.hostDisplayName ?? 'The host'} controls playback`
+                            : state.currentTrack
+                              ? 'Use Spotify’s player controls below'
+                              : 'Choose a track to start listening'}
                   </p>
-                  {previewOnly && state.currentTrack && (
-                    <p className="truncate text-[10px] text-amber-300">
-                      Preview only ·{' '}
-                      <a
-                        href={state.currentTrack.spotifyUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline"
-                      >
-                        Open in Spotify
-                      </a>
-                    </p>
-                  )}
-                  {state.currentTrack && apiError && (
-                    <p className="truncate text-[10px] text-amber-200" role="alert">
-                      {apiError}{' '}
-                      <a
-                        href={state.currentTrack.spotifyUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline"
-                      >
-                        Open in Spotify
-                      </a>
-                    </p>
-                  )}
                 </div>
               </div>
-              {state.currentTrack && (
-                <div className="flex items-center justify-end gap-0.5 md:justify-center md:gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="hidden h-9 w-9 sm:inline-flex"
-                    onClick={playPrevious}
-                    disabled={jamMode && !isJamHost}
-                    aria-label="Play previous song"
-                  >
-                    <SkipBack className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="icon"
-                    className="h-9 w-9 rounded-full"
-                    disabled={!embedReady || (jamMode && !isJamHost)}
-                    onClick={togglePlayback}
-                    aria-label={isPlaying ? 'Pause playback' : 'Resume playback'}
-                  >
-                    {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-9 w-9"
-                    disabled={jamMode && !isJamHost}
-                    onClick={() => advance(false)}
-                    aria-label="Play next song"
-                  >
-                    <SkipForward className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-9 w-9"
-                    onClick={() => setQueueOpen(true)}
-                    aria-label={queueButtonLabel}
-                  >
-                    <span className="relative">
-                      <ListMusic className="h-4 w-4" />
-                      <span className="absolute -right-2 -top-2 min-w-4 rounded-full bg-violet-500 px-1 text-[9px] leading-4 text-white">
-                        {state.upcoming.length}
-                      </span>
-                    </span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-9 w-9"
-                    onClick={() => setIsExpanded((expanded) => !expanded)}
-                    aria-label={isExpanded ? 'Collapse player' : 'Expand player'}
-                  >
-                    {isExpanded ? (
-                      <Minimize2 className="h-4 w-4" />
-                    ) : (
-                      <Maximize2 className="h-4 w-4" />
-                    )}
-                  </Button>
-                </div>
-              )}
-              <div className="hidden min-w-0 items-center justify-end gap-3 md:flex">
-                {jamMode && (
-                  <span className="truncate text-xs text-[#A1A1B5]">
-                    {isJamHost
-                      ? 'Group jam · You’re hosting'
-                      : `Group jam · ${jamSession?.hostDisplayName ?? 'Host'}`}
-                  </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {state.currentTrack && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-9 w-9"
+                      disabled={jamMode && !isJamHost}
+                      onClick={playPrevious}
+                      aria-label="Play previous song"
+                      title="Play previous song"
+                    >
+                      <SkipBack className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-9 px-2.5"
+                      disabled={state.upcoming.length === 0 || (jamMode && !isJamHost)}
+                      onClick={() => advance(false)}
+                      aria-label="Play next queued track"
+                      title="Play next queued track"
+                    >
+                      <SkipForward className="h-4 w-4" />
+                      <span className="hidden sm:inline">Next</span>
+                    </Button>
+                  </>
                 )}
-              </div>
-              {jamMode && !state.currentTrack && (
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
+                  className="h-9 px-2.5"
                   onClick={() => setQueueOpen(true)}
                   aria-label={queueButtonLabel}
                 >
                   <ListMusic className="h-4 w-4" />
-                  Queue
+                  <span className="hidden sm:inline">Queue</span>
+                  <span className="min-w-5 rounded-full bg-violet-500 px-1 text-[10px] leading-5 text-white">
+                    {state.upcoming.length}
+                  </span>
                 </Button>
-              )}
-            </div>
-            {state.currentTrack && playbackProgress.duration > 0 && (
-              <div
-                role="progressbar"
-                aria-label="Playback progress"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(progressPercent)}
-                className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-white/10"
-              >
-                <div
-                  className="h-full bg-emerald-500 transition-[width] duration-300"
-                  style={{ width: `${progressPercent}%` }}
-                />
               </div>
+            </div>
+            {state.currentTrack && apiError && (
+              <p className="mb-2 truncate text-xs text-amber-200" role="alert">
+                {apiError}{' '}
+                <a
+                  href={state.currentTrack.spotifyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline"
+                >
+                  Open in Spotify
+                </a>
+              </p>
             )}
             {state.currentTrack && (
-              <div
-                className={
-                  isExpanded
-                    ? 'relative mt-2 h-[152px] w-full overflow-hidden rounded-xl bg-[#0F0F17]'
-                    : 'absolute left-[-10000px] top-0 h-[152px] w-[280px] overflow-hidden'
-                }
-              >
-                <div
-                  ref={playerContainerRef}
-                  aria-hidden={!isExpanded}
-                  className="h-full w-full"
-                />
-                {isExpanded && !embedReady && !apiError && (
+              <div className="relative h-[152px] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0F0F17]">
+                <div ref={playerContainerRef} className="h-full w-full" />
+                {!embedReady && !apiError && (
                   <div
                     role="status"
                     aria-label="Loading Spotify player"
-                    className="absolute inset-0 flex items-center gap-4 bg-[#121212] p-5"
+                    className="absolute inset-0 flex items-center gap-4 bg-[#121212] p-4 sm:p-5"
                   >
-                    <Skeleton className="h-20 w-20 shrink-0 rounded-lg" />
+                    <Skeleton className="h-16 w-16 shrink-0 rounded-lg sm:h-20 sm:w-20" />
                     <div className="flex-1 space-y-3">
                       <Skeleton className="h-3 w-1/3" />
                       <Skeleton className="h-3 w-2/3" />
                       <Skeleton className="h-3 w-1/2" />
                     </div>
                     <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+                  </div>
+                )}
+                {apiError && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-[#121212] px-4 text-center text-xs text-[#A1A1B5]">
+                    Could not load the Spotify embed. Use the link above to continue in Spotify.
                   </div>
                 )}
               </div>
@@ -1411,11 +1264,11 @@ export function MusicPlayerProvider({
 
       <Dialog open={queueOpen} onOpenChange={setQueueOpen}>
         <DialogContent
-          title={jamMode ? 'Group Jam' : 'Your Queue'}
+          title={jamMode ? 'Group Jam' : 'Queue'}
           description={
             jamMode
               ? 'The current track and queue are shared with everyone in your TwoTune group.'
-              : 'Your queue and playback preferences are private to your account on this device.'
+              : 'Spotify controls playback. Manage the TwoTune queue and radio settings here.'
           }
           className="sm:bottom-0 sm:left-auto sm:right-0 sm:top-0 sm:h-screen sm:max-h-screen sm:w-[420px] sm:max-w-[calc(100vw-16rem)] sm:translate-x-0 sm:translate-y-0 sm:rounded-l-2xl sm:rounded-r-none sm:border-l sm:p-5 sm:pb-6"
         >
@@ -1453,7 +1306,10 @@ export function MusicPlayerProvider({
             </Button>
           </div>
 
-          <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <p className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7D7D94]">
+            Queue behavior
+          </p>
+          <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Button
               type="button"
               variant={state.preferences.shuffle ? 'default' : 'secondary'}
@@ -1530,16 +1386,37 @@ export function MusicPlayerProvider({
             </p>
           )}
 
+          <div className="mb-2 flex items-center justify-between px-1">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7D7D94]">
+              Up next
+            </p>
+            <p className="text-[11px] tabular-nums text-[#7D7D94]">
+              {state.upcoming.length} {state.upcoming.length === 1 ? 'track' : 'tracks'}
+            </p>
+          </div>
           <div className="max-h-[45vh] space-y-2 overflow-y-auto">
             {state.currentTrack && (
-              <div className="rounded-xl border border-violet-500/25 bg-violet-500/10 p-3">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-violet-300">
-                  Now playing
-                </p>
-                <p className="mt-1 truncate text-sm font-semibold">{state.currentTrack.title}</p>
-                <p className="truncate text-xs text-[#A1A1B5]">
-                  {state.currentTrack.artists.map((artist) => artist.name).join(', ')}
-                </p>
+              <div className="flex items-center gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-3">
+                {state.currentTrack.artworkUrl ? (
+                  <img
+                    src={state.currentTrack.artworkUrl}
+                    alt=""
+                    className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                  />
+                ) : (
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white/5 text-emerald-300">
+                    <Radio className="h-4 w-4" />
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
+                    Now playing
+                  </p>
+                  <p className="mt-1 truncate text-sm font-semibold">{state.currentTrack.title}</p>
+                  <p className="truncate text-xs text-[#A1A1B5]">
+                    {state.currentTrack.artists.map((artist) => artist.name).join(', ')}
+                  </p>
+                </div>
               </div>
             )}
             {state.upcoming.map((track, index) => (
@@ -1605,7 +1482,7 @@ export function MusicPlayerProvider({
               <p className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-xs text-[#A1A1B5]">
                 {jamMode
                   ? 'The group queue is empty. Search Spotify to add a song for everyone.'
-                  : 'Your queue is empty. Add tracks from the feed, Discover, or a collection.'}
+                  : 'Add tracks from the feed, Discover, or a collection. Genre radio can fill the queue while you listen.'}
               </p>
             )}
           </div>

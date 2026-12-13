@@ -159,14 +159,15 @@ describe('MusicPlayer', () => {
       ),
     );
 
-    await waitFor(() => expect(screen.getByText('First Song')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Spotify player')).toBeInTheDocument());
     await waitFor(() => expect(screen.getByTestId('upcoming')).toHaveTextContent('Third Song'));
     expect(screen.getByLabelText('Music player')).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Loading Spotify player' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Collapse player' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play next queued track' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pause playback' })).not.toBeInTheDocument();
     expect(document.querySelector('iframe')?.parentElement?.parentElement).toHaveClass(
       'relative',
-      'mt-2',
+      'h-[152px]',
     );
     act(() => playerReady?.({}));
     await waitFor(() =>
@@ -217,7 +218,6 @@ describe('MusicPlayer', () => {
         data: { isPaused: false, duration: 30_000, position: 10_000 },
       });
     });
-    expect(screen.getByText(/Preview only/)).toBeInTheDocument();
     act(() => {
       playbackUpdate?.({
         data: { isPaused: false, duration: 30_000, position: 28_000 },
@@ -236,7 +236,7 @@ describe('MusicPlayer', () => {
         expect.stringContaining('/track/0VjIjW4GlUZAMYd2vXMi3b'),
       );
     });
-    expect(screen.getAllByText('Third Song')).toHaveLength(2);
+    expect(screen.getAllByText('Third Song')).toHaveLength(1);
     cleanup();
     expect(controller.destroy).toHaveBeenCalled();
     expect(embedFrame).toBeNull();

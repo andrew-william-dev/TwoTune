@@ -34,7 +34,7 @@ export function AppShell({
   onOpenQuickShare: () => void;
 }) {
   const isOnline = useOnlineStatus();
-  const { currentTrack, isExpanded, isJamMode, openQueue } = useMusicPlayer();
+  const { currentTrack, isJamMode, openQueue } = useMusicPlayer();
   const { canPromptInstall, promptInstall } = usePwaInstall();
   const members = auth.space?.members ?? [];
 
@@ -217,11 +217,11 @@ export function AppShell({
       <main
         className={cn(
           'min-h-[calc(100vh-3.5rem)] md:min-h-screen md:pl-64',
-          currentTrack || isJamMode
-            ? isExpanded
-              ? 'pb-80 md:pb-64'
-              : 'pb-28 md:pb-24'
-            : 'pb-24 md:pb-10',
+          currentTrack
+            ? 'pb-72 md:pb-56'
+            : isJamMode
+              ? 'pb-32 md:pb-24'
+              : 'pb-24 md:pb-10',
         )}
       >
         <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 md:py-8">

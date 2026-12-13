@@ -170,4 +170,83 @@ describe('Spotify client', () => {
         .map((url) => url.searchParams.get('limit')),
     ).toEqual(['10', '10', '10']);
   });
+
+  it('paginates artist searches beyond Spotify’s first ten results', async () => {
+    const db = await createDatabase({ pgliteDir: 'memory://' });
+    closeDatabase = db.close;
+    await db.migrate();
+
+    const env = parseEnv({
+      NODE_ENV: 'test',
+      SPOTIFY_CLIENT_ID: 'test-client',
+      SPOTIFY_CLIENT_SECRET: 'test-secret',
+    });
+    const [user] = await db.db
+      .insert(users)
+      .values({
+        email: 'artist-pages@test.com',
+        passwordHash: 'not-used',
+        displayName: 'Artist Pages Test',
+      })
+      .returning({ id: users.id });
+    if (!user) throw new Error('Test user was not created.');
+    await db.db.insert(externalConnections).values({
+      userId: user.id,
+      provider: 'spotify',
+      providerUserId: 'spotify-artist-pages-test',
+      accessTokenEnc: encryptSecret('test-access-token', env.SPOTIFY_TOKEN_ENCRYPTION_KEY),
+      tokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      scopes: 'user-read-private',
+      status: 'active',
+    });
+
+    const track = (id: string, name: string) => ({
+      id,
+      name,
+      artists: [{ id: 'artist-pages-test', name: 'Paged Artist' }],
+      album: {
+        id: 'album-pages-test',
+        name: 'Paged Album',
+        artists: [{ id: 'artist-pages-test', name: 'Paged Artist' }],
+        images: [],
+      },
+      duration_ms: 180_000,
+      uri: `spotify:track:${id}`,
+      external_urls: { spotify: `https://open.spotify.com/track/${id}` },
+    });
+    const firstPage = Array.from({ length: 10 }, (_, index) =>
+      track(`a${String(index).padStart(21, '0')}`, `Paged Track ${index}`),
+    );
+    const secondPage = [
+      track('b000000000000000000000', 'Paged Track 10'),
+      track('b000000000000000000001', 'Paged Track 11'),
+    ];
+    const fetchFn = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v1/artists/artist-pages-test') {
+        return Response.json({
+          id: 'artist-pages-test',
+          name: 'Paged Artist',
+        });
+      }
+      const offset = Number(url.searchParams.get('offset'));
+      return Response.json({
+        tracks: {
+          items: offset === 0 ? firstPage : secondPage,
+          total: 12,
+        },
+      });
+    });
+    const adapter = new HttpSpotifyAdapter(db.db, env, fetchFn);
+
+    const items = await adapter.getArtistTracks(user.id, 'artist-pages-test');
+
+    expect(items).toHaveLength(12);
+    expect(
+      fetchFn.mock.calls
+        .map(([input]) => new URL(String(input)))
+        .filter((url) => url.pathname === '/v1/search')
+        .map((url) => url.searchParams.get('offset')),
+    ).toEqual(['0', '10']);
+  });
 });

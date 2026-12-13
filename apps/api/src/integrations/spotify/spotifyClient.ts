@@ -13,6 +13,11 @@ import { AppError } from '../../utils/errors.js';
 
 export const SPOTIFY_SCOPES = 'user-read-private';
 
+type SpotifySearchResult =
+  | { type: 'track'; items: TrackDto[]; total?: number }
+  | { type: 'album'; items: AlbumSearchDto[]; total?: number }
+  | { type: 'artist'; items: ArtistSearchDto[]; total?: number };
+
 export interface SpotifyAdapter {
   exchangeCode(code: string, codeVerifier: string): Promise<{
     accessToken: string;
@@ -27,12 +32,8 @@ export interface SpotifyAdapter {
   }>;
   search(
     userId: string,
-    params: { q: string; type: 'track' | 'album' | 'artist'; limit: number },
-  ): Promise<
-    | { type: 'track'; items: TrackDto[] }
-    | { type: 'album'; items: AlbumSearchDto[] }
-    | { type: 'artist'; items: ArtistSearchDto[] }
-  >;
+    params: { q: string; type: 'track' | 'album' | 'artist'; limit: number; offset?: number },
+  ): Promise<SpotifySearchResult>;
   getTrack(userId: string, spotifyTrackId: string): Promise<TrackDto>;
   getAlbumTracks(userId: string, spotifyAlbumId: string): Promise<TrackDto[]>;
   getArtistTracks(userId: string, spotifyArtistId: string): Promise<TrackDto[]>;
@@ -112,11 +113,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
   private readonly inflightRefreshes = new Map<string, Promise<string>>();
   private readonly searchCache = new Map<
     string,
-    CacheEntry<
-      | { type: 'track'; items: TrackDto[] }
-      | { type: 'album'; items: AlbumSearchDto[] }
-      | { type: 'artist'; items: ArtistSearchDto[] }
-    >
+    CacheEntry<SpotifySearchResult>
   >();
 
   constructor(
@@ -413,10 +410,16 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
 
   async search(
     userId: string,
-    params: { q: string; type: 'track' | 'album' | 'artist'; limit: number },
+    params: {
+      q: string;
+      type: 'track' | 'album' | 'artist';
+      limit: number;
+      offset?: number;
+    },
   ) {
     const clampedLimit = Math.min(Math.max(params.limit, 1), 10);
-    const cacheKey = `${params.type}:${clampedLimit}:${params.q.toLowerCase()}`;
+    const clampedOffset = Math.min(Math.max(params.offset ?? 0, 0), 1000 - clampedLimit);
+    const cacheKey = `${params.type}:${clampedLimit}:${clampedOffset}:${params.q.toLowerCase()}`;
     const cached = this.searchCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.value;
@@ -426,23 +429,22 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
       q: params.q,
       type: params.type,
       limit: String(clampedLimit),
+      offset: String(clampedOffset),
     });
 
     const data = await this.spotifyGet<{
-      tracks?: { items: RawSpotifyTrack[] };
-      albums?: { items: RawSpotifyAlbum[] };
-      artists?: { items: RawSpotifyArtist[] };
+      tracks?: { items: RawSpotifyTrack[]; total?: number };
+      albums?: { items: RawSpotifyAlbum[]; total?: number };
+      artists?: { items: RawSpotifyArtist[]; total?: number };
     }>(userId, `/search?${qs.toString()}`);
 
-    let result:
-      | { type: 'track'; items: TrackDto[] }
-      | { type: 'album'; items: AlbumSearchDto[] }
-      | { type: 'artist'; items: ArtistSearchDto[] };
+    let result: SpotifySearchResult;
 
     if (params.type === 'track') {
       result = {
         type: 'track',
         items: (data.tracks?.items ?? []).filter(Boolean).map((t) => mapTrack(t)),
+        total: data.tracks?.total,
       };
     } else if (params.type === 'album') {
       result = {
@@ -457,6 +459,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
           spotifyUrl:
             a.external_urls?.spotify ?? `https://open.spotify.com/album/${a.id}`,
         })),
+        total: data.albums?.total,
       };
     } else {
       result = {
@@ -468,6 +471,7 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
           spotifyUrl:
             a.external_urls?.spotify ?? `https://open.spotify.com/artist/${a.id}`,
         })),
+        total: data.artists?.total,
       };
     }
 
@@ -496,17 +500,31 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
     return (page.items ?? []).filter(Boolean).map((t) => mapTrack(t, album));
   }
 
+  private async searchTrackPages(userId: string, query: string): Promise<TrackDto[]> {
+    const items: TrackDto[] = [];
+    let total = Number.POSITIVE_INFINITY;
+    for (let page = 0; page < 5 && page * 10 < total; page += 1) {
+      const result = await this.search(userId, {
+        q: query,
+        type: 'track',
+        limit: 10,
+        offset: page * 10,
+      });
+      if (result.type !== 'track') break;
+      items.push(...result.items);
+      total = result.total ?? page * 10 + result.items.length;
+      if (result.items.length < 10) break;
+    }
+    return items;
+  }
+
   async getArtistTracks(userId: string, spotifyArtistId: string): Promise<TrackDto[]> {
     const artist = await this.spotifyGet<RawSpotifyArtist>(userId, `/artists/${spotifyArtistId}`);
     const genres = [
       ...new Set((artist.genres ?? []).map((genre) => genre.trim()).filter(Boolean)),
     ].slice(0, 3);
-    const [artistSearch, ...genreResults] = await Promise.all([
-      this.search(userId, {
-        q: `artist:"${artist.name}"`,
-        type: 'track',
-        limit: 50,
-      }),
+    const [artistTracks, ...genreResults] = await Promise.all([
+      this.searchTrackPages(userId, `artist:"${artist.name}"`),
       ...genres.map((genre) =>
         this.search(userId, {
           q: `genre:"${genre.replace(/"/g, '')}"`,
@@ -527,12 +545,10 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
         }
       }
     }
-    if (artistSearch.type === 'track') {
-      for (const track of artistSearch.items) {
-        if (!seen.has(track.spotifyTrackId)) {
-          seen.add(track.spotifyTrackId);
-          items.push(track);
-        }
+    for (const track of artistTracks) {
+      if (!seen.has(track.spotifyTrackId)) {
+        seen.add(track.spotifyTrackId);
+        items.push(track);
       }
     }
     return items;
