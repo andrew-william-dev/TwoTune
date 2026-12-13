@@ -112,7 +112,12 @@ function AppRoutes() {
   }
 
   return (
-    <MusicPlayerProvider key={auth.user.id} userId={auth.user.id}>
+    <MusicPlayerProvider
+      key={auth.user.id}
+      userId={auth.user.id}
+      spaceId={auth.space.id}
+      spotifyConnected={auth.spotify.connected}
+    >
       <>
         <Routes>
           <Route

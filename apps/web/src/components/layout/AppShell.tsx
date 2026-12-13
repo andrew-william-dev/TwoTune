@@ -5,6 +5,7 @@ import {
   FolderHeart,
   Home,
   Plus,
+  Radio,
   Search,
   Settings,
   User,
@@ -33,7 +34,7 @@ export function AppShell({
   onOpenQuickShare: () => void;
 }) {
   const isOnline = useOnlineStatus();
-  const { currentTrack } = useMusicPlayer();
+  const { currentTrack, isExpanded, isJamMode, openQueue } = useMusicPlayer();
   const { canPromptInstall, promptInstall } = usePwaInstall();
   const members = auth.space?.members ?? [];
 
@@ -174,6 +175,16 @@ export function AppShell({
         </Link>
 
         <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={isJamMode ? 'default' : 'secondary'}
+            onClick={openQueue}
+            className="h-9 rounded-full px-3 text-xs"
+          >
+            <Radio className="h-3.5 w-3.5" />
+            {isJamMode ? 'Jam live' : 'Jam'}
+          </Button>
           {!auth.spotify.connected && (
             <Link
               to="/settings"
@@ -206,7 +217,11 @@ export function AppShell({
       <main
         className={cn(
           'min-h-[calc(100vh-3.5rem)] md:min-h-screen md:pl-64',
-          currentTrack ? 'pb-80 md:pb-64' : 'pb-24 md:pb-10',
+          currentTrack || isJamMode
+            ? isExpanded
+              ? 'pb-80 md:pb-64'
+              : 'pb-28 md:pb-24'
+            : 'pb-24 md:pb-10',
         )}
       >
         <div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 md:py-8">

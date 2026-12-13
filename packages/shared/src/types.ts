@@ -212,6 +212,17 @@ export interface StatsResponseDto {
   achievements: AchievementResultDto[];
 }
 
+export interface JamSessionDto {
+  spaceId: string;
+  hostUserId: string;
+  hostDisplayName: string;
+  currentTrack: TrackDto | null;
+  upcoming: TrackDto[];
+  isPlaying: boolean;
+  revision: number;
+  updatedAt: string;
+}
+
 export type SpaceSseEvent =
   | { type: 'share:created'; shareId: string }
   | { type: 'reaction:toggled'; shareId: string }

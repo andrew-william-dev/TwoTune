@@ -37,7 +37,13 @@ export function DiscoverPage({
   spotifyConnected: boolean;
   onSelectTrackToShare: (track: TrackDto) => void;
 }) {
-  const { playNow, addToQueue, playNext } = useMusicPlayer();
+  const {
+    playNow,
+    addToQueue,
+    playNext,
+    isJamMode,
+    isJamHost,
+  } = useMusicPlayer();
   const [tab, setTab] = useState<SearchTab>('track');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -140,8 +146,8 @@ export function DiscoverPage({
           Discover & Share
         </h1>
         <p className="mt-1 text-sm text-[#A1A1B5]">
-          Search Spotify or paste a track, album, or artist link to send to your
-          brother.
+          Search Spotify or paste a track, album, or artist link. Play any result
+          here or queue it for your group — sharing is optional.
         </p>
       </div>
 
@@ -268,9 +274,17 @@ export function DiscoverPage({
                   size="icon"
                   className="h-9 w-9 shrink-0"
                   onClick={() => playNow(track)}
-                  aria-label={`Play ${track.title} here`}
+                  aria-label={
+                    isJamMode && !isJamHost
+                      ? `Queue ${track.title} for the group jam`
+                      : `Play ${track.title} here`
+                  }
                 >
-                  <Play className="h-3.5 w-3.5" />
+                  {isJamMode && !isJamHost ? (
+                    <ListPlus className="h-3.5 w-3.5" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
+                  )}
                 </Button>
                 <Button
                   type="button"

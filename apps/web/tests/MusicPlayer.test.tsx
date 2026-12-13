@@ -70,6 +70,22 @@ function PlayerActions() {
   );
 }
 
+function JamActions() {
+  const { openQueue, addToQueue, playNow, upcoming, currentTrack } =
+    useMusicPlayer();
+  return (
+    <div>
+      <button onClick={openQueue}>Open jam controls</button>
+      <button onClick={() => addToQueue(TRACKS[0]!)}>Queue searched track</button>
+      <button onClick={() => playNow(TRACKS[0]!)}>Play searched track</button>
+      <output data-testid="jam-upcoming">
+        {upcoming.map((track) => track.title).join(',')}
+      </output>
+      <output data-testid="jam-current">{currentTrack?.title ?? ''}</output>
+    </div>
+  );
+}
+
 describe('MusicPlayer', () => {
   afterEach(() => {
     cleanup();
@@ -78,6 +94,20 @@ describe('MusicPlayer', () => {
 
   it('keeps a personal editable queue and persists playback preferences', async () => {
     const stored = new Map<string, string>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ jam: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    let playbackUpdate:
+      | ((event: {
+          data?: { isPaused: boolean; duration: number; position: number };
+        }) => void)
+      | undefined;
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value),
@@ -90,14 +120,15 @@ describe('MusicPlayer', () => {
       pause: vi.fn(),
       restart: vi.fn(),
       destroy: vi.fn(),
-      addListener: vi.fn((event, listener) => {
-        if (event === 'ready') listener({});
+      addListener: vi.fn((event: string, listener: typeof playbackUpdate) => {
+        if (event === 'ready') listener?.({});
+        if (event === 'playback_update') playbackUpdate = listener;
       }),
     };
 
     render(
       <ToastProvider>
-        <MusicPlayerProvider userId="user-one">
+        <MusicPlayerProvider userId="user-one" spotifyConnected>
           <PlayerActions />
         </MusicPlayerProvider>
       </ToastProvider>,
@@ -117,6 +148,12 @@ describe('MusicPlayer', () => {
     await waitFor(() =>
       expect(screen.getByText('First Song')).toBeInTheDocument(),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand player' }));
+    expect(
+      screen.getByRole('button', { name: 'Collapse player' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse player' }));
+
     fireEvent.click(screen.getByRole('button', { name: 'Queue second' }));
     fireEvent.click(screen.getByRole('button', { name: 'Play third next' }));
     expect(screen.getByTestId('upcoming')).toHaveTextContent(
@@ -146,5 +183,157 @@ describe('MusicPlayer', () => {
     });
 
     expect(localStorage.getItem('twotune:music-player:user-two')).toBeNull();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ items: [TRACKS[2]] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Clear queue' }));
+    act(() => {
+      playbackUpdate?.({
+        data: { isPaused: true, duration: 200_000, position: 199_000 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/spotify/artists/artist-1/tracks',
+        expect.objectContaining({ credentials: 'include' }),
+      );
+      expect(controller.loadEntity).toHaveBeenCalledWith(
+        expect.stringContaining('/track/0VjIjW4GlUZAMYd2vXMi3b'),
+      );
+    });
+    expect(screen.getAllByText('Third Song')).toHaveLength(2);
+  });
+
+  it('starts a group jam and shares searched tracks without requiring a share', async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+      clear: () => stored.clear(),
+    });
+
+    let jam: {
+      spaceId: string;
+      hostUserId: string;
+      hostDisplayName: string;
+      currentTrack: TrackDto | null;
+      upcoming: TrackDto[];
+      isPlaying: boolean;
+      revision: number;
+      updatedAt: string;
+    } | null = null;
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (path === '/api/jam' && method === 'GET') {
+          return new Response(JSON.stringify({ jam }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (path === '/api/jam/start' && method === 'POST') {
+          jam ??= {
+            spaceId: 'space-one',
+            hostUserId: 'user-one',
+            hostDisplayName: 'Andrew',
+            currentTrack: null,
+            upcoming: [],
+            isPlaying: false,
+            revision: 0,
+            updatedAt: new Date().toISOString(),
+          };
+          return new Response(JSON.stringify({ jam }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (path === '/api/jam/queue' && method === 'POST') {
+          const payload = JSON.parse(String(init?.body)) as {
+            track: TrackDto;
+          };
+          jam = {
+            ...jam!,
+            upcoming: [...jam!.upcoming, payload.track],
+            revision: jam!.revision + 1,
+          };
+          return new Response(JSON.stringify({ jam }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (path === '/api/jam/playback' && method === 'POST') {
+          const payload = JSON.parse(String(init?.body)) as {
+            track: TrackDto;
+            isPlaying: boolean;
+          };
+          jam = {
+            ...jam!,
+            currentTrack: payload.track,
+            upcoming: jam!.upcoming.filter(
+              (track) =>
+                track.spotifyTrackId !== payload.track.spotifyTrackId,
+            ),
+            isPlaying: payload.isPlaying,
+            revision: jam!.revision + 1,
+          };
+          return new Response(JSON.stringify({ jam }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected request: ${method} ${path}`);
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ToastProvider>
+        <MusicPlayerProvider
+          userId="user-one"
+          spaceId="space-one"
+          spotifyConnected
+        >
+          <JamActions />
+        </MusicPlayerProvider>
+      </ToastProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open jam controls' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Start group jam' })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Start group jam' }));
+    await waitFor(() =>
+      expect(screen.getByText('Group jam is live')).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Queue searched track' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('jam-upcoming')).toHaveTextContent('First Song'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play searched track' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('jam-current')).toHaveTextContent('First Song'),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/jam/queue',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/jam/playback',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 });

@@ -4,13 +4,15 @@ A private two-person music sharing clubhouse with Spotify in-app playback, a per
 
 ## In-App Playback
 
-Tracks can be played from the feed, Discover, share details, and collections using Spotify's official embedded player. Add songs to a personal queue, play a song next, reorder or remove queued tracks, and choose shuffle, repeat, and automatic next-track behavior. The queue and playback preferences are stored per TwoTune user in that browser; they are not synchronized to other devices. Spotify's player may require the listener to start playback inside the embed, depending on browser autoplay rules and Spotify account/region availability.
+Tracks can be played from the feed, Discover, share details, and collections using Spotify's official embedded player. Discover search results can be played or queued without sharing them first. The player stays compact by default and can be expanded to show Spotify's full embed. Add songs to a personal queue, play a song next, reorder or remove queued tracks, and choose shuffle, repeat, automatic next-track, and artist-radio auto-fill behavior. Auto-fill uses Spotify Search to add more tracks by the current track's artist when the queue ends; it requires a connected Spotify account.
+
+Use **Jam** to start or join the shared queue for your TwoTune space. The host controls playback, while everyone in the group can add or prioritize tracks directly from Spotify search. The current track, play/pause state, and queue sync between open clients; playback position can drift slightly because each client uses its own Spotify embed. Leaving the jam restores your personal queue. The jam is stored in the database and remains active until the host ends it. Personal queues and preferences are stored per user in that browser and are not synchronized to other devices. Spotify's player may require each listener to start playback inside the embed, depending on browser autoplay rules and Spotify account/region availability.
 
 ## Quick Local Run (No Docker Needed)
 
 1. Copy `.env.example` to `.env` and fill in your Spotify Developer Dashboard credentials (`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`).
    - Make sure `http://127.0.0.1:5173/api/integrations/spotify/callback` is registered as a Redirect URI in your Spotify App (Personal Tier).
-   - Ensure both brothers' Spotify accounts are allowlisted in the Spotify Developer Dashboard (Personal Tier requires the app owner to have Spotify Premium).
+   - Ensure both brothers' exact Spotify accounts are allowlisted in the Spotify Developer Dashboard (Personal Tier requires the app owner to have Spotify Premium). If profile connection returns 403, add the account under the app's allowed users, then reconnect and approve `user-read-private`.
 2. Install & start:
    ```bash
    npm install

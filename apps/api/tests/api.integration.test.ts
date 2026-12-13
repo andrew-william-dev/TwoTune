@@ -205,6 +205,118 @@ describe('TwoTune API integration', () => {
     expect(shareRes.statusCode).toBe(201);
     const shareId = shareRes.json().share.id;
 
+    const searchOnlyTrack: TrackDto = {
+      ...MOCK_TRACK,
+      spotifyTrackId: '11dFghVXANMlKmJXsNCbNl',
+      title: 'Search-only track',
+      spotifyUrl: 'https://open.spotify.com/track/11dFghVXANMlKmJXsNCbNl',
+      spotifyUri: 'spotify:track:11dFghVXANMlKmJXsNCbNl',
+    };
+    const secondSearchOnlyTrack: TrackDto = {
+      ...searchOnlyTrack,
+      spotifyTrackId: '0VjIjW4GlUZAMYd2vXMi3b',
+      title: 'Second search-only track',
+      spotifyUrl: 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b',
+      spotifyUri: 'spotify:track:0VjIjW4GlUZAMYd2vXMi3b',
+    };
+    const startedJam = await app.inject({
+      method: 'POST',
+      url: '/api/jam/start',
+      headers: { cookie: cookieA },
+    });
+    expect(startedJam.statusCode).toBe(200);
+    expect(startedJam.json().jam.hostUserId).toBe(userAId);
+
+    const queueSearchTrack = await app.inject({
+      method: 'POST',
+      url: '/api/jam/queue',
+      headers: { cookie: cookieB },
+      payload: { track: searchOnlyTrack, position: 'end' },
+    });
+    expect(queueSearchTrack.statusCode).toBe(200);
+    expect(queueSearchTrack.json().jam.upcoming[0].title).toBe(
+      'Search-only track',
+    );
+
+    await app.inject({
+      method: 'POST',
+      url: '/api/jam/queue',
+      headers: { cookie: cookieB },
+      payload: { track: secondSearchOnlyTrack, position: 'end' },
+    });
+    const prioritizedTrack = await app.inject({
+      method: 'POST',
+      url: '/api/jam/queue',
+      headers: { cookie: cookieB },
+      payload: { track: secondSearchOnlyTrack, position: 'next' },
+    });
+    expect(
+      prioritizedTrack.json().jam.upcoming.map(
+        (track: TrackDto) => track.title,
+      ),
+    ).toEqual(['Second search-only track', 'Search-only track']);
+
+    const jamForB = await app.inject({
+      method: 'GET',
+      url: '/api/jam',
+      headers: { cookie: cookieB },
+    });
+    expect(
+      jamForB.json().jam.upcoming.map((track: TrackDto) => track.title),
+    ).toEqual(['Second search-only track', 'Search-only track']);
+
+    const memberPlayback = await app.inject({
+      method: 'POST',
+      url: '/api/jam/playback',
+      headers: { cookie: cookieB },
+      payload: { track: searchOnlyTrack, isPlaying: true },
+    });
+    expect(memberPlayback.statusCode).toBe(403);
+    expect(memberPlayback.json().error.code).toBe('JAM_HOST_ONLY');
+
+    const hostPlayback = await app.inject({
+      method: 'POST',
+      url: '/api/jam/playback',
+      headers: { cookie: cookieA },
+      payload: { track: searchOnlyTrack, isPlaying: true },
+    });
+    expect(hostPlayback.statusCode).toBe(200);
+    expect(hostPlayback.json().jam.currentTrack.title).toBe('Search-only track');
+    expect(hostPlayback.json().jam.upcoming[0].title).toBe(
+      'Second search-only track',
+    );
+
+    const pausedJam = await app.inject({
+      method: 'POST',
+      url: '/api/jam/playback',
+      headers: { cookie: cookieA },
+      payload: { isPlaying: false },
+    });
+    expect(pausedJam.statusCode).toBe(200);
+    expect(pausedJam.json().jam.isPlaying).toBe(false);
+    const resumedJam = await app.inject({
+      method: 'POST',
+      url: '/api/jam/playback',
+      headers: { cookie: cookieA },
+      payload: { isPlaying: true },
+    });
+    expect(resumedJam.statusCode).toBe(200);
+    expect(resumedJam.json().jam.isPlaying).toBe(true);
+
+    const isolatedJam = await app.inject({
+      method: 'GET',
+      url: '/api/jam',
+      headers: { cookie: cookieC },
+    });
+    expect(isolatedJam.json().jam).toBeNull();
+
+    const endedJam = await app.inject({
+      method: 'DELETE',
+      url: '/api/jam',
+      headers: { cookie: cookieA },
+    });
+    expect(endedJam.statusCode).toBe(204);
+
     // 7. Cross-space isolation: User C cannot view User A/B's share
     const forbiddenDetail = await app.inject({
       method: 'GET',

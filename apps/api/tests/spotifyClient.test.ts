@@ -22,7 +22,11 @@ describe('Spotify profile lookup', () => {
 
     await expect(adapter.getMe('test-access-token')).rejects.toMatchObject({
       code: 'SPOTIFY_PROFILE_FAILED',
-      details: { spotifyStatus: 403 },
+      details: {
+        spotifyStatus: 403,
+        requiredScope: 'user-read-private',
+        nextStep: expect.stringContaining('allowed users'),
+      },
     });
   });
 });

@@ -185,11 +185,23 @@ export class HttpSpotifyAdapter implements SpotifyAdapter {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!res.ok) {
+      const forbidden = res.status === 403;
       throw new AppError(
         502,
         'SPOTIFY_PROFILE_FAILED',
-        'Could not read Spotify profile.',
-        { spotifyStatus: res.status },
+        forbidden
+          ? 'Spotify denied access to the profile. Confirm this Spotify account is authorized for the app and reconnect it.'
+          : 'Could not read Spotify profile.',
+        {
+          spotifyStatus: res.status,
+          requiredScope: 'user-read-private',
+          ...(forbidden
+            ? {
+                nextStep:
+                  'In the Spotify Developer Dashboard, add this exact account to the app’s allowed users, then reconnect and approve the requested profile access.',
+              }
+            : {}),
+        },
       );
     }
     const json = (await res.json()) as {

@@ -13,6 +13,7 @@ import { registerSpotifyRoutes } from './integrations/spotify/spotifyRoutes.js';
 import { verifyCsrfOrigin } from './middleware/auth.js';
 import { registerAuthRoutes } from './modules/auth/authRoutes.js';
 import { registerCollectionRoutes } from './modules/collections/collectionRoutes.js';
+import { registerJamRoutes } from './modules/jam/jamRoutes.js';
 import { registerNotificationRoutes } from './modules/notifications/notificationRoutes.js';
 import { PushService } from './modules/notifications/pushService.js';
 import { registerShareRoutes } from './modules/shares/shareRoutes.js';
@@ -114,6 +115,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   registerAuthRoutes(app, { db: dbHandle.db, env });
   registerSpaceRoutes(app, { db: dbHandle.db, env, spaceEvents });
   registerSpotifyRoutes(app, { db: dbHandle.db, env, spotify });
+  registerJamRoutes(app, { db: dbHandle.db });
   registerShareRoutes(app, { db: dbHandle.db, spotify, spaceEvents, pushService });
   registerCollectionRoutes(app, { db: dbHandle.db, spaceEvents });
   registerStatsRoutes(app, { db: dbHandle.db });

@@ -10,9 +10,13 @@ import {
 } from 'react';
 import {
   ListMusic,
+  Maximize2,
+  Minimize2,
   MoveDown,
   MoveUp,
+  Pause,
   Play,
+  Radio,
   Repeat,
   Shuffle,
   SkipBack,
@@ -20,16 +24,18 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { TrackDto } from '@twotune/shared';
+import type { JamSessionDto, TrackDto } from '@twotune/shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { apiFetch, ApiClientError } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 
 type RepeatMode = 'off' | 'all' | 'one';
 
 interface MusicPlayerPreferences {
   autoplayNext: boolean;
+  autoFillQueue: boolean;
   shuffle: boolean;
   repeat: RepeatMode;
 }
@@ -77,6 +83,13 @@ interface MusicPlayerContextValue {
   currentTrack: TrackDto | null;
   upcoming: TrackDto[];
   preferences: MusicPlayerPreferences;
+  isExpanded: boolean;
+  isJamMode: boolean;
+  isJamHost: boolean;
+  jamSession: JamSessionDto | null;
+  openQueue: () => void;
+  startOrJoinJam: () => Promise<void>;
+  leaveJam: () => Promise<void>;
   playNow: (track: TrackDto) => void;
   addToQueue: (track: TrackDto) => void;
   playNext: (track: TrackDto) => void;
@@ -84,6 +97,7 @@ interface MusicPlayerContextValue {
 
 const DEFAULT_PREFERENCES: MusicPlayerPreferences = {
   autoplayNext: true,
+  autoFillQueue: true,
   shuffle: false,
   repeat: 'off',
 };
@@ -156,6 +170,10 @@ function loadPlayerState(storageKey: string): PlayerState {
           typeof rawPreferences.autoplayNext === 'boolean'
             ? rawPreferences.autoplayNext
             : DEFAULT_PREFERENCES.autoplayNext,
+        autoFillQueue:
+          typeof rawPreferences.autoFillQueue === 'boolean'
+            ? rawPreferences.autoFillQueue
+            : DEFAULT_PREFERENCES.autoFillQueue,
         shuffle:
           typeof rawPreferences.shuffle === 'boolean'
             ? rawPreferences.shuffle
@@ -188,9 +206,13 @@ export function useMusicPlayer(): MusicPlayerContextValue {
 
 export function MusicPlayerProvider({
   userId,
+  spaceId,
+  spotifyConnected = false,
   children,
 }: {
   userId: string;
+  spaceId?: string;
+  spotifyConnected?: boolean;
   children: ReactNode;
 }) {
   const storageKey = `twotune:music-player:${userId}`;
@@ -201,10 +223,27 @@ export function MusicPlayerProvider({
   const controllerRef = useRef<SpotifyEmbedController | null>(null);
   const playerElementRef = useRef<HTMLDivElement>(null);
   const endHandledForTrackRef = useRef<string | null>(null);
+  const generationInFlightRef = useRef(false);
+  const pendingResumeRef = useRef(false);
+  const jamModeRef = useRef(false);
+  const jamSessionRef = useRef<JamSessionDto | null>(null);
+  const personalStateRef = useRef<PlayerState | null>(null);
+  const personalWasPlayingRef = useRef(false);
+  const jamPollErrorRef = useRef(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [embedReady, setEmbedReady] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [jamMode, setJamModeState] = useState(false);
+  const [jamSession, setJamSession] = useState<JamSessionDto | null>(null);
   const { pushToast } = useToast();
+
+  const setJamMode = useCallback((enabled: boolean) => {
+    jamModeRef.current = enabled;
+    setJamModeState(enabled);
+  }, []);
 
   const updateState = useCallback(
     (update: (previous: PlayerState) => PlayerState) => {
@@ -218,12 +257,13 @@ export function MusicPlayerProvider({
   );
 
   useEffect(() => {
+    if (jamMode) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify(state));
     } catch (error) {
       console.error('Could not save the personal music queue.', error);
     }
-  }, [state, storageKey]);
+  }, [jamMode, state, storageKey]);
 
   const selectTrack = useCallback(
     (track: TrackDto, resume: boolean) => {
@@ -232,7 +272,9 @@ export function MusicPlayerProvider({
         controller.loadEntity(createEmbedUrl(track));
         if (resume) controller.resume();
       }
+      pendingResumeRef.current = resume && !controller;
       endHandledForTrackRef.current = null;
+      setIsPlaying(resume);
       updateState((previous) => ({
         ...previous,
         currentTrack: track,
@@ -250,8 +292,297 @@ export function MusicPlayerProvider({
     [updateState],
   );
 
+  const applyJamSession = useCallback(
+    (session: JamSessionDto) => {
+      const previousSession = jamSessionRef.current;
+      if (previousSession && session.revision <= previousSession.revision) return;
+
+      const previousTrack = stateRef.current.currentTrack;
+      const trackChanged =
+        previousTrack?.spotifyTrackId !== session.currentTrack?.spotifyTrackId;
+      if (trackChanged) {
+        endHandledForTrackRef.current = null;
+        if (session.currentTrack) {
+          controllerRef.current?.loadEntity(createEmbedUrl(session.currentTrack));
+          if (session.isPlaying) controllerRef.current?.resume();
+          else controllerRef.current?.pause();
+        } else {
+          controllerRef.current?.pause();
+        }
+      } else if (previousSession?.isPlaying !== session.isPlaying) {
+        if (session.isPlaying) controllerRef.current?.resume();
+        else controllerRef.current?.pause();
+      }
+
+      jamSessionRef.current = session;
+      setJamSession(session);
+      setIsPlaying(session.isPlaying);
+      updateState((previous) => ({
+        ...previous,
+        currentTrack: session.currentTrack,
+        upcoming: session.upcoming,
+        history:
+          trackChanged && previous.currentTrack
+            ? [...previous.history, previous.currentTrack].slice(-20)
+            : previous.history,
+      }));
+    },
+    [updateState],
+  );
+
+  const restorePersonalQueue = useCallback(() => {
+    const previous = personalStateRef.current;
+    jamSessionRef.current = null;
+    setJamSession(null);
+    setJamMode(false);
+    personalStateRef.current = null;
+    const track = previous?.currentTrack ?? null;
+    if (track) {
+      controllerRef.current?.loadEntity(createEmbedUrl(track));
+      if (personalWasPlayingRef.current) controllerRef.current?.resume();
+      else controllerRef.current?.pause();
+    } else {
+      controllerRef.current?.pause();
+    }
+    setIsPlaying(Boolean(track && personalWasPlayingRef.current));
+    endHandledForTrackRef.current = null;
+    if (previous) updateState(() => previous);
+    personalWasPlayingRef.current = false;
+  }, [setJamMode, updateState]);
+
+  const startOrJoinJam = useCallback(async () => {
+    if (!spaceId) {
+      pushToast('A group space is required to start a jam.');
+      return;
+    }
+
+    try {
+      const { jam } = await apiFetch<{ jam: JamSessionDto | null }>(
+        '/api/jam/start',
+        { method: 'POST' },
+      );
+      if (!jam) throw new Error('The group jam could not be opened.');
+
+      personalStateRef.current = stateRef.current;
+      personalWasPlayingRef.current = isPlaying;
+      jamSessionRef.current = null;
+      setJamMode(true);
+      jamPollErrorRef.current = false;
+      applyJamSession(jam);
+    } catch (error) {
+      console.error('Could not join the group jam.', error);
+      pushToast(
+        error instanceof ApiClientError
+          ? error.message
+          : 'Could not join the group jam. Try again.',
+      );
+    }
+  }, [applyJamSession, isPlaying, pushToast, setJamMode, spaceId]);
+
+  const leaveJam = useCallback(async () => {
+    if (jamSessionRef.current?.hostUserId === userId) {
+      try {
+        await apiFetch<void>('/api/jam', { method: 'DELETE' });
+      } catch (error) {
+        console.error('Could not end the group jam.', error);
+        pushToast(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Could not end the group jam. Try again.',
+        );
+        return;
+      }
+    }
+    restorePersonalQueue();
+  }, [pushToast, restorePersonalQueue, userId]);
+
+  const refreshJam = useCallback(async () => {
+    try {
+      const { jam } = await apiFetch<{ jam: JamSessionDto | null }>('/api/jam');
+      setJamSession(jam);
+    } catch (error) {
+      console.error('Could not check the group jam.', error);
+      pushToast(
+        error instanceof ApiClientError
+          ? error.message
+          : 'Could not check the group jam.',
+      );
+    }
+  }, [pushToast]);
+
+  const updateJamPlayback = useCallback(
+    async (track: TrackDto | undefined, playing: boolean) => {
+      const response = await apiFetch<{ jam: JamSessionDto | null }>(
+        '/api/jam/playback',
+        {
+          method: 'POST',
+          body: JSON.stringify({ ...(track ? { track } : {}), isPlaying: playing }),
+        },
+      );
+      if (!response.jam) throw new Error('The group jam is no longer active.');
+      applyJamSession(response.jam);
+    },
+    [applyJamSession],
+  );
+
+  const queueJamTrack = useCallback(
+    async (track: TrackDto, position: 'next' | 'end') => {
+      const response = await apiFetch<{ jam: JamSessionDto | null }>(
+        '/api/jam/queue',
+        {
+          method: 'POST',
+          body: JSON.stringify({ track, position }),
+        },
+      );
+      if (!response.jam) throw new Error('The group jam is no longer active.');
+      applyJamSession(response.jam);
+    },
+    [applyJamSession],
+  );
+
+  useEffect(() => {
+    if (!jamMode || !spaceId) return;
+    let active = true;
+    const syncJam = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const { jam } = await apiFetch<{ jam: JamSessionDto | null }>('/api/jam');
+        if (!active) return;
+        jamPollErrorRef.current = false;
+        if (!jam) {
+          pushToast('The group jam has ended.');
+          restorePersonalQueue();
+          return;
+        }
+        applyJamSession(jam);
+      } catch (error) {
+        if (!active || jamPollErrorRef.current) return;
+        jamPollErrorRef.current = true;
+        console.error('Could not sync the group jam.', error);
+        pushToast(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Could not sync the group jam.',
+        );
+      }
+    };
+
+    void syncJam();
+    const intervalId = window.setInterval(() => void syncJam(), 3000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [applyJamSession, jamMode, pushToast, restorePersonalQueue, spaceId]);
+
+  const generateArtistRadio = useCallback(
+    async (seedTrack: TrackDto) => {
+      if (generationInFlightRef.current) return;
+      if (!spotifyConnected) {
+        pushToast('Connect Spotify to generate an artist-radio queue.');
+        return;
+      }
+
+      const artistId = seedTrack.artists.find((artist) => artist.id)?.id;
+      if (!artistId) {
+        pushToast('Spotify could not identify an artist for this track.');
+        return;
+      }
+
+      generationInFlightRef.current = true;
+      setIsGenerating(true);
+      try {
+        const { items } = await apiFetch<{ items: TrackDto[] }>(
+          `/api/spotify/artists/${encodeURIComponent(artistId)}/tracks`,
+        );
+        const current = stateRef.current;
+        if (current.currentTrack?.spotifyTrackId !== seedTrack.spotifyTrackId)
+          return;
+
+        const excluded = new Set([
+          seedTrack.spotifyTrackId,
+          ...current.upcoming.map((track) => track.spotifyTrackId),
+          ...current.history.map((track) => track.spotifyTrackId),
+        ]);
+        let candidates = items.filter(
+          (track) => !excluded.has(track.spotifyTrackId),
+        );
+        if (current.preferences.shuffle) {
+          candidates = [...candidates];
+          for (let index = candidates.length - 1; index > 0; index -= 1) {
+            const swapIndex = Math.floor(Math.random() * (index + 1));
+            [candidates[index], candidates[swapIndex]] = [
+              candidates[swapIndex]!,
+              candidates[index]!,
+            ];
+          }
+        }
+
+        const [nextTrack, ...upcoming] = candidates;
+        if (!nextTrack) {
+          pushToast('No more tracks were found for this artist.');
+          return;
+        }
+
+        controllerRef.current?.loadEntity(createEmbedUrl(nextTrack));
+        controllerRef.current?.resume();
+        endHandledForTrackRef.current = null;
+        setIsPlaying(true);
+        updateState((previous) => ({
+          ...previous,
+          currentTrack: nextTrack,
+          upcoming,
+          history: previous.currentTrack
+            ? [...previous.history, previous.currentTrack].slice(-20)
+            : previous.history,
+        }));
+      } catch (error) {
+        console.error('Could not generate an artist-radio queue.', error);
+        pushToast(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Could not generate an artist-radio queue. Try again later.',
+        );
+      } finally {
+        generationInFlightRef.current = false;
+        setIsGenerating(false);
+      }
+    },
+    [pushToast, spotifyConnected, updateState],
+  );
+
   const advance = useCallback(
     (fromPlaybackEnd: boolean) => {
+      if (jamModeRef.current) {
+        if (jamSessionRef.current?.hostUserId !== userId) return;
+        void apiFetch<{ jam: JamSessionDto | null }>('/api/jam/next', {
+          method: 'POST',
+        })
+          .then(({ jam }) => {
+            if (!jam) throw new Error('The group jam is no longer active.');
+            applyJamSession(jam);
+          })
+          .catch((error: unknown) => {
+            if (error instanceof ApiClientError && error.code === 'JAM_QUEUE_EMPTY') {
+              if (fromPlaybackEnd) {
+                void updateJamPlayback(undefined, false).catch((updateError: unknown) => {
+                  console.error('Could not pause the empty group jam.', updateError);
+                });
+              } else {
+                pushToast('The group queue is empty.');
+              }
+              return;
+            }
+            console.error('Could not advance the group-jam queue.', error);
+            pushToast(
+              error instanceof ApiClientError
+                ? error.message
+                : 'Could not play the next group-jam track.',
+            );
+          });
+        return;
+      }
+
       const current = stateRef.current;
       if (fromPlaybackEnd && current.preferences.repeat === 'one') {
         controllerRef.current?.restart();
@@ -264,7 +595,11 @@ export function MusicPlayerProvider({
           return;
         }
         if (fromPlaybackEnd) {
-          updateState((previous) => ({ ...previous, currentTrack: null }));
+          if (current.preferences.autoFillQueue && current.currentTrack) {
+            void generateArtistRadio(current.currentTrack);
+          } else {
+            updateState((previous) => ({ ...previous, currentTrack: null }));
+          }
         } else {
           pushToast('There are no more songs in your queue.');
         }
@@ -299,7 +634,14 @@ export function MusicPlayerProvider({
           : previous.history,
       }));
     },
-    [pushToast, updateState],
+    [
+      applyJamSession,
+      generateArtistRadio,
+      pushToast,
+      updateJamPlayback,
+      updateState,
+      userId,
+    ],
   );
 
   useEffect(() => {
@@ -327,12 +669,26 @@ export function MusicPlayerProvider({
               return;
             }
             controllerRef.current = controller;
-            controller.addListener('ready', () => setEmbedReady(true));
+            controller.addListener('ready', () => {
+              setEmbedReady(true);
+              if (pendingResumeRef.current) {
+                controller.resume();
+                pendingResumeRef.current = false;
+              } else if (
+                jamModeRef.current &&
+                jamSessionRef.current?.currentTrack?.spotifyTrackId ===
+                  track.spotifyTrackId &&
+                jamSessionRef.current.isPlaying
+              ) {
+                controller.resume();
+              }
+            });
             controller.addListener('playback_update', (event) => {
               const playback = event.data;
+              if (!playback) return;
+              setIsPlaying(!playback.isPaused);
               const current = stateRef.current;
               if (
-                !playback ||
                 playback.isPaused !== true ||
                 playback.duration <= 0 ||
                 playback.position < playback.duration - 1200 ||
@@ -345,7 +701,18 @@ export function MusicPlayerProvider({
 
               endHandledForTrackRef.current =
                 current.currentTrack.spotifyTrackId;
-              if (current.preferences.autoplayNext) advance(true);
+              if (current.preferences.autoplayNext) {
+                advance(true);
+              } else if (
+                jamModeRef.current &&
+                jamSessionRef.current?.hostUserId === userId
+              ) {
+                void updateJamPlayback(undefined, false).catch(
+                  (error: unknown) => {
+                    console.error('Could not pause the ended group jam.', error);
+                  },
+                );
+              }
             });
           },
         );
@@ -363,7 +730,7 @@ export function MusicPlayerProvider({
     return () => {
       active = false;
     };
-  }, [advance, state.currentTrack]);
+  }, [advance, state.currentTrack, updateJamPlayback, userId]);
 
   useEffect(
     () => () => {
@@ -374,8 +741,45 @@ export function MusicPlayerProvider({
   );
 
   const playNow = useCallback(
-    (track: TrackDto) => selectTrack(track, true),
-    [selectTrack],
+    (track: TrackDto) => {
+      if (!jamModeRef.current) {
+        selectTrack(track, true);
+        return;
+      }
+
+      if (jamSessionRef.current?.hostUserId !== userId) {
+        if (
+          jamSessionRef.current?.currentTrack?.spotifyTrackId ===
+          track.spotifyTrackId
+        ) {
+          pushToast('That song is already playing for the group.');
+          return;
+        }
+        void queueJamTrack(track, 'next')
+          .then(() =>
+            pushToast('Added to the group queue. The host controls playback.'),
+          )
+          .catch((error: unknown) => {
+            console.error('Could not queue a track for the group jam.', error);
+            pushToast(
+              error instanceof ApiClientError
+                ? error.message
+                : 'Could not add that track to the group queue.',
+            );
+          });
+        return;
+      }
+
+      void updateJamPlayback(track, true).catch((error: unknown) => {
+        console.error('Could not start the group-jam track.', error);
+        pushToast(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Could not start this track for the group.',
+        );
+      });
+    },
+    [pushToast, queueJamTrack, selectTrack, updateJamPlayback, userId],
   );
 
   const addToQueue = useCallback(
@@ -387,7 +791,24 @@ export function MusicPlayerProvider({
           (queued) => queued.spotifyTrackId === track.spotifyTrackId,
         )
       ) {
-        pushToast('That song is already in your queue.');
+        pushToast(
+          jamModeRef.current
+            ? 'That song is already in the group queue.'
+            : 'That song is already in your queue.',
+        );
+        return;
+      }
+      if (jamModeRef.current) {
+        void queueJamTrack(track, 'end')
+          .then(() => pushToast('Added to the group queue.'))
+          .catch((error: unknown) => {
+            console.error('Could not add a track to the group queue.', error);
+            pushToast(
+              error instanceof ApiClientError
+                ? error.message
+                : 'Could not add that track to the group queue.',
+            );
+          });
         return;
       }
       if (!current.currentTrack) {
@@ -400,19 +821,32 @@ export function MusicPlayerProvider({
       }
       pushToast('Added to your queue.');
     },
-    [pushToast, selectTrack, updateState],
+    [pushToast, queueJamTrack, selectTrack, updateState],
   );
 
   const playNext = useCallback(
     (track: TrackDto) => {
       const current = stateRef.current;
+      if (current.currentTrack?.spotifyTrackId === track.spotifyTrackId) {
+        pushToast('That song is already playing.');
+        return;
+      }
+      if (jamModeRef.current) {
+        void queueJamTrack(track, 'next')
+          .then(() => pushToast('Queued to play next in the group jam.'))
+          .catch((error: unknown) => {
+            console.error('Could not prioritize a group-jam track.', error);
+            pushToast(
+              error instanceof ApiClientError
+                ? error.message
+                : 'Could not prioritize that track in the group queue.',
+            );
+          });
+        return;
+      }
       if (!current.currentTrack) {
         selectTrack(track, false);
         pushToast('Added as the first song in your queue.');
-        return;
-      }
-      if (current.currentTrack?.spotifyTrackId === track.spotifyTrackId) {
-        pushToast('That song is already playing.');
         return;
       }
       updateState((previous) => ({
@@ -426,7 +860,7 @@ export function MusicPlayerProvider({
       }));
       pushToast('Queued to play next.');
     },
-    [pushToast, selectTrack, updateState],
+    [pushToast, queueJamTrack, selectTrack, updateState],
   );
 
   const setPreference = useCallback(
@@ -444,12 +878,30 @@ export function MusicPlayerProvider({
 
   const playPrevious = () => {
     const previousTrack = stateRef.current.history.at(-1);
+    if (jamModeRef.current) {
+      if (jamSessionRef.current?.hostUserId !== userId) {
+        pushToast('Only the group-jam host can change playback.');
+        return;
+      }
+      if (previousTrack) {
+        void updateJamPlayback(previousTrack, true).catch((error: unknown) => {
+          console.error('Could not play the previous group-jam track.', error);
+          pushToast(
+            error instanceof ApiClientError
+              ? error.message
+              : 'Could not change the group-jam track.',
+          );
+        });
+      }
+      return;
+    }
     if (!previousTrack) {
       controllerRef.current?.restart();
       return;
     }
     controllerRef.current?.loadEntity(createEmbedUrl(previousTrack));
     controllerRef.current?.resume();
+    setIsPlaying(true);
     endHandledForTrackRef.current = null;
     updateState((previous) => ({
       ...previous,
@@ -480,76 +932,200 @@ export function MusicPlayerProvider({
     }));
   };
 
+  const togglePlayback = () => {
+    if (jamModeRef.current) {
+      if (jamSessionRef.current?.hostUserId !== userId) {
+        pushToast('Only the group-jam host can change playback.');
+        return;
+      }
+      const playing = !isPlaying;
+      void updateJamPlayback(undefined, playing).catch((error: unknown) => {
+        console.error('Could not update group-jam playback.', error);
+        pushToast(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Could not update group playback.',
+        );
+      });
+      return;
+    }
+
+    if (isPlaying) {
+      controllerRef.current?.pause();
+      setIsPlaying(false);
+    } else {
+      controllerRef.current?.resume();
+      setIsPlaying(true);
+    }
+  };
+
+  const openQueue = useCallback(() => setQueueOpen(true), []);
+  const isJamHost = jamMode && jamSession?.hostUserId === userId;
+
   const contextValue = useMemo<MusicPlayerContextValue>(
     () => ({
       currentTrack: state.currentTrack,
       upcoming: state.upcoming,
       preferences: state.preferences,
+      isExpanded,
+      isJamMode: jamMode,
+      isJamHost,
+      jamSession,
+      openQueue,
+      startOrJoinJam,
+      leaveJam,
       playNow,
       addToQueue,
       playNext,
     }),
-    [addToQueue, playNext, playNow, state],
+    [
+      addToQueue,
+      isExpanded,
+      isJamHost,
+      jamMode,
+      jamSession,
+      leaveJam,
+      openQueue,
+      playNext,
+      playNow,
+      startOrJoinJam,
+      state,
+    ],
   );
+
+  useEffect(() => {
+    if (queueOpen && !jamMode) void refreshJam();
+  }, [jamMode, queueOpen, refreshJam]);
 
   return (
     <MusicPlayerContext.Provider value={contextValue}>
       {children}
-      {state.currentTrack && (
+      {(state.currentTrack || jamMode) && (
         <aside
           className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 md:bottom-4 md:left-64 md:right-4"
           aria-label="Music player"
         >
-          <Card className="mx-auto max-w-3xl overflow-hidden border-violet-500/25 bg-[#11111B] p-2 shadow-2xl shadow-black/50 md:mx-0 md:ml-auto">
-            <div className="flex items-center gap-2 px-1 pb-2">
+          <Card className="relative mx-auto max-w-3xl overflow-hidden border-violet-500/25 bg-[#11111B] p-2 shadow-2xl shadow-black/50 md:mx-0 md:ml-auto">
+            <div className="flex items-center gap-1.5 px-1">
+              {state.currentTrack?.artworkUrl && (
+                <img
+                  src={state.currentTrack.artworkUrl}
+                  alt=""
+                  className="h-9 w-9 shrink-0 rounded-md object-cover"
+                />
+              )}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold">
-                  {state.currentTrack.title}
+                  {state.currentTrack?.title ?? 'Group jam is ready'}
                 </p>
                 <p className="truncate text-[11px] text-[#A1A1B5]">
-                  {state.currentTrack.artists
-                    .map((artist) => artist.name)
-                    .join(', ')}
-                  {!embedReady && !apiError && ' · Loading player…'}
+                  {jamMode
+                    ? isJamHost
+                      ? 'Group jam · You’re hosting'
+                      : jamSession?.currentTrack
+                        ? `Group jam · ${jamSession.hostDisplayName} is playing`
+                        : `Group jam · ${jamSession?.hostDisplayName ?? 'Host'} is hosting`
+                    : state.currentTrack?.artists
+                        .map((artist) => artist.name)
+                        .join(', ') ?? ''}
+                  {state.currentTrack && isGenerating
+                    ? ' · Finding more tracks…'
+                    : state.currentTrack && !embedReady && !apiError
+                      ? ' · Loading player…'
+                      : ''}
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9"
-                onClick={playPrevious}
-                aria-label="Play previous song"
-              >
-                <SkipBack className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="icon"
-                className="h-9 w-9"
-                onClick={() => advance(false)}
-                aria-label="Play next song"
-              >
-                <SkipForward className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9"
-                onClick={() => setQueueOpen(true)}
-                aria-label={`Open queue with ${state.upcoming.length} upcoming songs`}
-              >
-                <span className="relative">
+              {state.currentTrack && (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-9 w-9"
+                    onClick={playPrevious}
+                    disabled={jamMode && !isJamHost}
+                    aria-label="Play previous song"
+                  >
+                    <SkipBack className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    className="h-9 w-9"
+                    disabled={!embedReady || (jamMode && !isJamHost)}
+                    onClick={togglePlayback}
+                    aria-label={
+                      isPlaying ? 'Pause playback' : 'Resume playback'
+                    }
+                  >
+                    {isPlaying ? (
+                      <Pause className="h-4 w-4" />
+                    ) : (
+                      <Play className="h-4 w-4" />
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    className="h-9 w-9"
+                    disabled={jamMode && !isJamHost}
+                    onClick={() => advance(false)}
+                    aria-label="Play next song"
+                  >
+                    <SkipForward className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-9 w-9"
+                    onClick={() => setQueueOpen(true)}
+                    aria-label={
+                      jamMode
+                        ? `Open group jam queue with ${state.upcoming.length} upcoming songs`
+                        : `Open queue with ${state.upcoming.length} upcoming songs`
+                    }
+                  >
+                    <span className="relative">
+                      <ListMusic className="h-4 w-4" />
+                      <span className="absolute -right-2 -top-2 min-w-4 rounded-full bg-violet-500 px-1 text-[9px] leading-4 text-white">
+                        {state.upcoming.length}
+                      </span>
+                    </span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-9 w-9"
+                    onClick={() => setIsExpanded((expanded) => !expanded)}
+                    aria-label={
+                      isExpanded ? 'Collapse player' : 'Expand player'
+                    }
+                  >
+                    {isExpanded ? (
+                      <Minimize2 className="h-4 w-4" />
+                    ) : (
+                      <Maximize2 className="h-4 w-4" />
+                    )}
+                  </Button>
+                </>
+              )}
+              {jamMode && !state.currentTrack && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setQueueOpen(true)}
+                >
                   <ListMusic className="h-4 w-4" />
-                  <span className="absolute -right-2 -top-2 min-w-4 rounded-full bg-violet-500 px-1 text-[9px] leading-4 text-white">
-                    {state.upcoming.length}
-                  </span>
-                </span>
-              </Button>
+                  Queue
+                </Button>
+              )}
             </div>
-            {apiError ? (
+            {state.currentTrack && apiError ? (
               <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                 <span role="alert">{apiError}</span>{' '}
                 <a
@@ -561,27 +1137,73 @@ export function MusicPlayerProvider({
                   Open in Spotify
                 </a>
               </div>
-            ) : (
+            ) : state.currentTrack ? (
               <div
                 ref={playerElementRef}
-                className="min-h-[80px] overflow-hidden rounded-xl"
+                aria-hidden={!isExpanded}
+                className={
+                  isExpanded
+                    ? 'mt-2 min-h-[80px] overflow-hidden rounded-xl'
+                    : 'absolute left-[-10000px] top-0 h-[152px] w-[280px] overflow-hidden'
+                }
               />
-            )}
+            ) : null}
           </Card>
         </aside>
       )}
 
       <Dialog open={queueOpen} onOpenChange={setQueueOpen}>
         <DialogContent
-          title="Your Queue"
-          description="Your queue and playback preferences are private to your account on this device."
+          title={jamMode ? 'Group Jam' : 'Your Queue'}
+          description={
+            jamMode
+              ? 'The current track and queue are shared with everyone in your TwoTune group.'
+              : 'Your queue and playback preferences are private to your account on this device.'
+          }
           className="sm:max-w-xl"
         >
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/25 bg-violet-500/10 p-3">
+            <div className="flex items-start gap-2">
+              <Radio className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
+              <div>
+                <p className="text-sm font-semibold">
+                  {jamMode ? 'Group jam is live' : 'Jam with your group'}
+                </p>
+                <p className="mt-0.5 text-xs text-[#A1A1B5]">
+                  {jamMode
+                    ? isJamHost
+                      ? 'You control playback. Everyone can add searched songs to this queue.'
+                      : `${jamSession?.hostDisplayName ?? 'The host'} controls playback. You can add or prioritize songs.`
+                    : jamSession
+                      ? `${jamSession.hostDisplayName} has an active jam. Join to share playback and queue songs.`
+                      : 'Start a shared player and queue songs together.'}
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={jamMode ? 'secondary' : 'default'}
+              onClick={() =>
+                void (jamMode ? leaveJam() : startOrJoinJam())
+              }
+            >
+              {jamMode
+                ? isJamHost
+                  ? 'End group jam'
+                  : 'Leave group jam'
+                : jamSession
+                  ? 'Join group jam'
+                  : 'Start group jam'}
+            </Button>
+          </div>
+
           <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Button
               type="button"
               variant={state.preferences.shuffle ? 'default' : 'secondary'}
               size="sm"
+              disabled={jamMode}
               onClick={() =>
                 setPreference('shuffle', !state.preferences.shuffle)
               }
@@ -600,6 +1222,27 @@ export function MusicPlayerProvider({
               <Play className="h-3.5 w-3.5" />
               Auto-next
             </Button>
+            <Button
+              type="button"
+              variant={
+                state.preferences.autoFillQueue ? 'default' : 'secondary'
+              }
+              size="sm"
+              disabled={!spotifyConnected || jamMode}
+              title={
+                jamMode
+                  ? 'Auto-fill is unavailable during a group jam'
+                  : spotifyConnected
+                  ? 'Generate more tracks from the current artist when the queue ends'
+                  : 'Connect Spotify to generate an artist-radio queue'
+              }
+              onClick={() =>
+                setPreference('autoFillQueue', !state.preferences.autoFillQueue)
+              }
+            >
+              <ListMusic className="h-3.5 w-3.5" />
+              Auto-fill
+            </Button>
             <label className="col-span-2 flex items-center gap-2 rounded-lg border border-white/10 bg-[#0F0F17] px-3 text-xs text-[#D7D7E5]">
               <Repeat className="h-3.5 w-3.5 shrink-0" />
               Repeat
@@ -610,6 +1253,7 @@ export function MusicPlayerProvider({
                 }
                 className="ml-auto bg-transparent py-2 text-xs text-white outline-none"
                 aria-label="Repeat mode"
+                disabled={jamMode}
               >
                 <option value="off">Off</option>
                 <option value="all">Queue</option>
@@ -617,6 +1261,12 @@ export function MusicPlayerProvider({
               </select>
             </label>
           </div>
+          {!spotifyConnected && !jamMode && (
+            <p className="mt-2 text-xs text-[#A1A1B5]">
+              Connect Spotify to automatically add tracks from the current
+              artist when your queue ends.
+            </p>
+          )}
 
           <div className="max-h-[45vh] space-y-2 overflow-y-auto">
             {state.currentTrack && (
@@ -664,7 +1314,7 @@ export function MusicPlayerProvider({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8"
-                    disabled={index === 0}
+                    disabled={jamMode || index === 0}
                     onClick={() => moveQueuedTrack(index, -1)}
                     aria-label={`Move ${track.title} up in queue`}
                   >
@@ -675,7 +1325,7 @@ export function MusicPlayerProvider({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8"
-                    disabled={index === state.upcoming.length - 1}
+                    disabled={jamMode || index === state.upcoming.length - 1}
                     onClick={() => moveQueuedTrack(index, 1)}
                     aria-label={`Move ${track.title} down in queue`}
                   >
@@ -686,6 +1336,7 @@ export function MusicPlayerProvider({
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8 text-red-300 hover:text-red-200"
+                    disabled={jamMode}
                     onClick={() => removeQueuedTrack(index)}
                     aria-label={`Remove ${track.title} from queue`}
                   >
@@ -696,8 +1347,9 @@ export function MusicPlayerProvider({
             ))}
             {state.upcoming.length === 0 && (
               <p className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-xs text-[#A1A1B5]">
-                Your queue is empty. Add tracks from the feed, Discover, or a
-                collection.
+                {jamMode
+                  ? 'The group queue is empty. Search Spotify to add a song for everyone.'
+                  : 'Your queue is empty. Add tracks from the feed, Discover, or a collection.'}
               </p>
             )}
           </div>
@@ -707,10 +1359,30 @@ export function MusicPlayerProvider({
               type="button"
               variant="secondary"
               size="sm"
-              disabled={state.upcoming.length === 0}
-              onClick={() =>
-                updateState((previous) => ({ ...previous, upcoming: [] }))
+              disabled={
+                state.upcoming.length === 0 || (jamMode && !isJamHost)
               }
+              onClick={() => {
+                if (!jamMode) {
+                  updateState((previous) => ({ ...previous, upcoming: [] }));
+                  return;
+                }
+                void apiFetch<{ jam: JamSessionDto | null }>('/api/jam/queue', {
+                  method: 'DELETE',
+                })
+                  .then(({ jam }) => {
+                    if (!jam) throw new Error('The group jam is no longer active.');
+                    applyJamSession(jam);
+                  })
+                  .catch((error: unknown) => {
+                    console.error('Could not clear the group queue.', error);
+                    pushToast(
+                      error instanceof ApiClientError
+                        ? error.message
+                        : 'Could not clear the group queue.',
+                    );
+                  });
+              }}
             >
               <Trash2 className="h-3.5 w-3.5" />
               Clear queue

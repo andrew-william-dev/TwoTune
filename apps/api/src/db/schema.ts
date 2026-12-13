@@ -10,7 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { TrackArtist } from '@twotune/shared';
+import type { TrackArtist, TrackDto } from '@twotune/shared';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => 'bytea',
@@ -275,6 +275,20 @@ export const collectionItems = pgTable(
     index('idx_collection_items_space_added').on(table.spaceId, table.addedAt),
   ],
 );
+
+export const jamSessions = pgTable('jam_sessions', {
+  spaceId: uuid('space_id')
+    .primaryKey()
+    .references(() => spaces.id, { onDelete: 'cascade' }),
+  hostUserId: uuid('host_user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  currentTrack: jsonb('current_track').$type<TrackDto | null>(),
+  upcoming: jsonb('upcoming').$type<TrackDto[]>().notNull().default([]),
+  isPlaying: boolean('is_playing').notNull().default(false),
+  revision: integer('revision').notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const pushSubscriptions = pgTable(
   'push_subscriptions',

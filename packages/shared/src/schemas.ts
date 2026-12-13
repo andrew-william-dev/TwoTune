@@ -47,6 +47,81 @@ export const createShareSchema = z.object({
   collectionIds: z.array(z.string().uuid()).max(20).optional(),
 });
 
+const jamTrackSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    spotifyTrackId: z.string().regex(/^[A-Za-z0-9]{22}$/),
+    title: z.string().trim().min(1).max(300),
+    artists: z
+      .array(
+        z.object({
+          id: z.string().max(64),
+          name: z.string().trim().min(1).max(200),
+        }),
+      )
+      .min(1)
+      .max(10),
+    primaryArtistName: z.string().trim().min(1).max(200),
+    albumId: z.string().max(64),
+    albumName: z.string().trim().min(1).max(300),
+    artworkUrl: z
+      .string()
+      .url()
+      .refine((value) => {
+        const url = new URL(value);
+        return (
+          url.protocol === 'https:' &&
+          (url.hostname === 'i.scdn.co' ||
+            url.hostname.endsWith('.spotifycdn.com'))
+        );
+      })
+      .nullable(),
+    durationMs: z.number().int().min(1).max(3_600_000),
+    explicit: z.boolean(),
+    spotifyUrl: z.string().url(),
+    spotifyUri: z.string(),
+  })
+  .strict()
+  .superRefine((track, context) => {
+    if (track.spotifyUri !== `spotify:track:${track.spotifyTrackId}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['spotifyUri'],
+        message: 'Spotify URI does not match the track ID.',
+      });
+    }
+
+    try {
+      const url = new URL(track.spotifyUrl);
+      if (
+        url.origin !== 'https://open.spotify.com' ||
+        url.pathname !== `/track/${track.spotifyTrackId}`
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['spotifyUrl'],
+          message: 'Spotify URL does not match the track ID.',
+        });
+      }
+    } catch {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['spotifyUrl'],
+        message: 'Invalid Spotify URL.',
+      });
+    }
+  });
+
+export const jamQueueSchema = z.object({
+  track: jamTrackSchema,
+  position: z.enum(['next', 'end']).default('end'),
+});
+
+export const jamPlaybackSchema = z.object({
+  track: jamTrackSchema.optional(),
+  isPlaying: z.boolean(),
+});
+
 export const feedQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
