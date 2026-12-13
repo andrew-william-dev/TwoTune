@@ -4,11 +4,12 @@
   "buildCommand": "npm run vercel:build",
   "outputDirectory": "apps/web/dist",
   "functions": {
-    "api/[...path].ts": {
+    "api/index.mjs": {
       "maxDuration": 60
     }
   },
   "rewrites": [
+    { "source": "/api/:path*", "destination": "/api?__twotune_path=:path*" },
     { "source": "/login", "destination": "/index.html" },
     { "source": "/register", "destination": "/index.html" },
     { "source": "/invite/:code", "destination": "/index.html" },

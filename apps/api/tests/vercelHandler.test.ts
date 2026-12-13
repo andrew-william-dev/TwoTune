@@ -9,6 +9,7 @@ describe('Vercel API handler', () => {
   it('dispatches API requests through the shared Fastify app', async () => {
     const app = Fastify({ logger: false });
     app.get('/api/health', async () => ({ status: 'ok' }));
+    app.get('/api/auth/me', async () => ({ route: 'auth/me' }));
     app.post('/api/echo', async (request) => request.body);
     await app.ready();
 
@@ -21,6 +22,12 @@ describe('Vercel API handler', () => {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/health`);
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({ status: 'ok' });
+
+      const nested = await fetch(
+        `http://127.0.0.1:${address.port}/api?__twotune_path=auth%2Fme&check=1`,
+      );
+      expect(nested.status).toBe(200);
+      await expect(nested.json()).resolves.toEqual({ route: 'auth/me' });
 
       const echoed = await fetch(`http://127.0.0.1:${address.port}/api/echo`, {
         method: 'POST',
